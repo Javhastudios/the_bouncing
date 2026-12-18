@@ -5,7 +5,11 @@
 
 ## Qué hay (versión 0.1)
 Primer plugin a partir del prototipo hecho en la conversación del 17–18/12/2026. Todos los mandos del prototipo están.
-Pendiente de que el usuario lo pruebe en Live.
+
+**0.1.1 (18/12/2026):** arreglado lo que el usuario encontró en Live (VST3): botones Sync e Invertir que no respondían (los tapaba la
+zona del deslizador), deslizadores que no respondían a la primera y tiradores dibujados a medias. "Quitar retoques" pasa a llamarse
+"Restaurar barras" y se atenúa si no hay barras tocadas: no se consiguió reproducir que fallara, pendiente de que el usuario confirme.
+La prueba `smoke` maneja ahora la ventana con clics de ratón reales: cualquier mando nuevo tiene que entrar ahí.
 
 ## Decisiones del usuario
 - Repeticiones exactas (hasta 32); tiempo total = donde cae la última, de 1 ms a 10 s; balanza y reparto invertibles.

@@ -25,6 +25,25 @@ private:
     Hit held {}; bool holding = false, moved = false; float downY = 0;
 };
 
+// Un valor que se puede pinchar y escribir. No usa la casilla de JUCE porque, mientras está abierta, se come el clic siguiente.
+class ValueBox : public juce::Component
+{
+public:
+    ~ValueBox() override { juce::Desktop::getInstance().removeGlobalMouseListener (this); }
+    void setText (const juce::String& t) { if (t != text) { text = t; repaint(); } }
+    std::function<void (const juce::String&)> onText;
+    bool isBeingEdited() const { return editor != nullptr; }
+    juce::TextEditor* getCurrentTextEditor() { return editor.get(); }
+    void close (bool keep);
+    bool hitTest (int x, int) override;      // solo el texto, no todo el hueco
+    void paint (juce::Graphics&) override;
+    void resized() override { if (editor != nullptr) editor->setBounds (editorArea()); }
+    void mouseDown (const juce::MouseEvent&) override;
+private:
+    juce::Rectangle<int> editorArea() const { return getLocalBounds().removeFromRight (juce::jmin (getWidth(), 110)); }
+    juce::String text; std::unique_ptr<juce::TextEditor> editor;
+};
+
 class Knobless : public juce::Component     // etiqueta y valor arriba, deslizador fino debajo
 {
 public:
@@ -35,8 +54,10 @@ public:
     void setPill (Pill* p) { pill = p; }
     void enablementChanged() override { repaint(); }
     juce::Slider slider;
-    juce::Label value;          // clic para escribirlo a mano
+    ValueBox value;             // clic para escribirlo a mano
+    void place (juce::Rectangle<int> r) { setBounds (r.expanded (pad, 0)); }   // el margen deja sitio al tirador en los extremos
 private:
+    static constexpr int pad = 9;
     void showValue();
     juce::String label; Pill* pill = nullptr;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att;
@@ -75,7 +96,7 @@ private:
     BoxView graph;
     Side side[2];
     Pill mono { "MONO" }, stereo { "STEREO" }, normal { "Normal" }, wide { "Wide" }, link { "Link" };
-    Pill test { "Nota de prueba" }, clear { "Quitar retoques" };
+    Pill test { "Nota de prueba" }, clear { "Restaurar barras" };
     Knobless reparto, balanza, anchura, apertura, feedback, duck, mix, tempo;
     Pill invReparto { "Invertir" }, invBalanza { "Invertir" }, invApertura { "Invertir" };
     Pill modeA { "A" }, modeB { "B" }, duckOn { "Apartarse" }, autoLevel;

@@ -18,6 +18,77 @@ static MouseEvent mouse (Component& c, Point<float> at, Point<float> down, int c
     return MouseEvent (Desktop::getInstance().getMainMouseSource(), at, ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0, &c, &c, Time::getCurrentTime(), down, Time::getCurrentTime(), clicks, drag);
 }
 
+
+// ── ratón de verdad: los clics entran por la ventana, así que también prueban qué pieza queda encima de cuál ──
+struct Mouse
+{
+    Component& top; int64 t = Time::currentTimeMillis();
+    void send (Point<float> p, bool down) { if (auto* peer = top.getPeer()) peer->handleMouseEvent (MouseInputSource::InputSourceType::mouse, p, down ? ModifierKeys::leftButtonModifier : 0, 0.5f, 0.0f, t += 15); }
+    void wait (int ms = 60) { MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+    Point<float> at (Component& c, Point<float> p) { return top.getLocalPoint (&c, p); }
+    void click (Component& c) { t += 1000; const auto p = at (c, c.getLocalBounds().toFloat().getCentre()); send (p, false); send (p, true); send (p, false); wait(); }
+    void click (Component& c, Point<float> q) { t += 1000; const auto p = at (c, q); send (p, false); send (p, true); send (p, false); wait(); }
+    // coge el tirador (con un desvío en px) y lo arrastra
+    void drag (Slider& s, float dx, Point<float> off = {})
+    {
+        t += 1000; auto p = at (s, Point<float> (s.getPositionOfValue (s.getValue()), s.getHeight() * 0.5f) + off);
+        send (p, false); send (p, true); for (int i = 1; i <= 10; ++i) send (p + Point<float> (dx * (float) i / 10, 0), true); send (p + Point<float> (dx, 0), false); wait();
+    }
+};
+template <class T> static void collect (Component& c, Array<T*>& out) { for (auto* k : c.getChildren()) { if (auto* x = dynamic_cast<T*> (k)) out.add (x); collect (*k, out); } }
+
+static void mouseTests()
+{
+    BounceProcessor p; p.setRateAndBufferSizeDetails (48000, 256); p.prepareToPlay (48000, 256);
+    set (p, "wide", 1); set (p, "link", 0); set (p, "duckOn", 1);      // así están activos todos los mandos
+    std::unique_ptr<BounceEditor> e (static_cast<BounceEditor*> (p.createEditor()));
+    e->addToDesktop (0); e->setTopLeftPosition (0, 0); e->setVisible (true);
+    Mouse m { *e }; m.wait (200);
+    auto pill = [&] (const String& text, int n = 0) -> Pill* { Array<Pill*> a; collect<Pill> (*e, a); for (auto* b : a) if (b->getButtonText() == text && n-- == 0) return b; return nullptr; };
+    auto press = [&] (const String& text, int n, const char* id) { const float was = p.raw (id); m.click (*pill (text, n)); check (p.raw (id) != was, "pulsar " + text + " cambia " + id, p.raw (id)); };
+    const char* syncs[] = { "preSync0", "sync0", "preSync1", "sync1" };
+    for (int round = 0; round < 2; ++round) for (int i = 0; i < 4; ++i) press ("Sync", i, syncs[i]);
+    const char* inv[] = { "reparto", "balanza", "apertura" };
+    for (auto* id : inv) set (p, id, 40);
+    m.wait(); for (int i = 0; i < 3; ++i) { m.click (*pill ("Invertir", i)); check (p.raw (inv[i]) == -40, String ("pulsar Invertir da la vuelta a ") + inv[i], p.raw (inv[i])); }
+    press ("MONO", 0, "stereo"); press ("STEREO", 0, "stereo"); press ("Normal", 0, "wide"); press ("Wide", 0, "wide"); press ("Link", 0, "link"); press ("Link", 0, "link");
+    press ("B", 0, "fbMode"); press ("A", 0, "fbMode"); press ("Apartarse", 0, "duckOn"); press ("Apartarse", 0, "duckOn"); press (String::fromUTF8 ("Nivel automático"), 0, "auto"); press ("5", 0, "steps0"); press ("12", 1, "steps1");
+    auto& v = e->view(); const auto h = v.hits[0]; m.click (v, { h.x, v.getHeight() * 0.5f - 12 });
+    check (p.mute[h.box][h.tap], "clic en una barra la calla"); p.level[1][3] = 0.4f;
+    m.wait(); m.click (*pill ("Restaurar barras")); bool clean = true; for (int k = 0; k < 2; ++k) for (int j = 0; j < 32; ++j) clean &= ! p.mute[k][j] && p.level[k][j] == 1.0f;
+    check (clean, "pulsar Restaurar barras");
+
+    // cada deslizador: se coge por cualquier punto del tirador, en los dos extremos, y justo después de mover otro
+    Array<Knobless*> ks; collect<Knobless> (*e, ks); int bad = 0, clipped = 0, tries = 0;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        for (int i = 0; i < 4; ++i) m.click (*pill ("Sync", i));
+        for (auto* k : ks)
+        {
+            if (! k->isShowing()) continue;
+            auto& s = k->slider;
+            for (Point<float> off : { Point<float> (-5, 0), Point<float> (5, 0), Point<float> (0, -6), Point<float> (0, 6), Point<float> (0, 0) })
+                for (bool low : { true, false })
+                {
+                    s.setValue (low ? s.getMinimum() : s.getMaximum(), sendNotificationSync); m.wait (5);
+                    const auto thumb = k->getLocalPoint (&s, Point<float> (s.getPositionOfValue (s.getValue()), s.getHeight() * 0.5f));
+                    clipped += ! k->getLocalBounds().toFloat().contains (Rectangle<float> (14, 14).withCentre (thumb));
+                    const double was = s.getValue(); m.drag (s, low ? 60.0f : -60.0f, off); ++tries; if (s.getValue() == was) { ++bad; if (bad < 6) std::printf ("       no responde: %s (desvio %g, %g)\n", s.getTitle().toRawUTF8(), off.x, off.y); }
+                }
+        }
+    }
+    check (bad == 0, "deslizadores que no responden a la primera, de " + String (tries), bad);
+    check (clipped == 0, "tiradores que se dibujan cortados", clipped);
+
+    // escribir un valor y, sin cerrar nada, coger otro mando: tiene que responder al primer intento
+    Knobless* pre = nullptr; Knobless* reps = nullptr; for (auto* k : ks) { if (pre == nullptr && k->isShowing() && k->slider.getTitle() == "Pre-delay") pre = k; if (reps == nullptr && k->slider.getTitle() == "Repeticiones") reps = k; }
+    m.click (pre->value); check (pre->value.isBeingEdited(), "clic en un valor: se puede escribir");
+    if (auto* ed = pre->value.getCurrentTextEditor()) ed->setText ("3", false);
+    const double was = reps->slider.getValue(); m.drag (reps->slider, was > 16 ? -50.0f : 50.0f);
+    check (reps->slider.getValue() != was, "tras escribir, el siguiente mando responde a la primera"); check (! pre->value.isBeingEdited(), "y el valor escrito queda cerrado", pre->slider.getValue());
+    m.click (*pill ("Sync", 1)); e->removeFromDesktop();
+}
+
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI gui;
@@ -70,6 +141,7 @@ int main (int argc, char** argv)
         set (p, "stereo", 0); set (p, "reps0", 32); set (p, "sync0", 0); set (p, "ms0", 100); set (p, "reparto", 70); set (p, "balanza", 60); set (p, "feedback", 0); set (p, "preSync0", 0); set (p, "preMs0", 20);
         shot (*e, dir.getChildFile ("4-mono-corto.png"));
     }
+    mouseTests();
     std::printf (fails ? "%d pruebas fallan\n" : "Todo correcto\n", fails);
     return fails != 0;
 }

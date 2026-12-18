@@ -49,7 +49,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev \
             libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev \
-            libgl1-mesa-dev xvfb
+            libgl1-mesa-dev xvfb openbox
 
       - name: Configurar
         shell: bash
@@ -63,7 +63,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cmake --build build --config Release --target tb_smoke --parallel 4
-          xvfb-run -a ./build/tb_smoke_artefacts/Release/tb_smoke smoke-out
+          xvfb-run -a -s "-screen 0 1600x1000x24" bash -c 'openbox & sleep 2; ./build/tb_smoke_artefacts/Release/tb_smoke smoke-out; r=$?; kill %1; exit $r'
 
       - name: Validar el VST3 con pluginval (Linux)
         if: runner.os == 'Linux'

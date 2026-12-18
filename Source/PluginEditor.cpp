@@ -161,15 +161,9 @@ Knobless::Knobless (const String& l, Colour c) : label (l)
     slider.getProperties().set ("colour", (int64) c.getARGB());
     slider.setTitle (l);
     slider.onValueChange = [this] { showValue(); };
-    setPaintingIsUnclipped (true);
+    setInterceptsMouseClicks (false, true);      // solo responden el deslizador y el valor, no el hueco entre ellos
     addAndMakeVisible (slider);
-    value.setFont (theme::mono (12));
-    value.setJustificationType (Justification::centredRight);
-    value.setBorderSize ({ 0, 2, 0, 0 });
-    value.setEditable (true, true, true);
-    value.setMouseCursor (MouseCursor::IBeamCursor);
-    value.onEditorShow = [this] { if (auto* e = value.getCurrentTextEditor()) { e->setJustification (Justification::centredRight); e->setFont (theme::mono (12)); e->selectAll(); } };
-    value.onTextChange = [this] { if (value.getText().containsAnyOf ("0123456789")) slider.setValue (slider.getValueFromText (value.getText()), sendNotificationSync); showValue(); };
+    value.onText = [this] (const String& t) { if (t.containsAnyOf ("0123456789")) slider.setValue (slider.getValueFromText (t), sendNotificationSync); showValue(); };
     addAndMakeVisible (value);
 }
 void Knobless::attach (AudioProcessorValueTreeState& s, const String& id, double def)
@@ -178,13 +172,53 @@ void Knobless::attach (AudioProcessorValueTreeState& s, const String& id, double
     slider.setDoubleClickReturnValue (true, def);
     showValue();
 }
-void Knobless::showValue() { value.setText (slider.getTextFromValue (slider.getValue()), dontSendNotification); }
-void Knobless::resized() { value.setBounds (getWidth() * 35 / 100, 0, getWidth() - getWidth() * 35 / 100, 17); slider.setBounds (-7, 17, getWidth() + 14 - (pill != nullptr ? pill->getWidth() + 14 : 0), 22); }
+void Knobless::showValue() { value.setText (slider.getTextFromValue (slider.getValue())); }
+void Knobless::resized()
+{
+    auto r = getLocalBounds().reduced (pad, 0);
+    value.setBounds (r.withTrimmedLeft (r.getWidth() * 35 / 100).withHeight (16));
+    if (pill != nullptr) r.removeFromRight (pill->getWidth() + 14);
+    slider.setBounds (r.withY (16).withHeight (25).expanded (7, 0));       // 7 = medio tirador
+}
 void Knobless::paint (Graphics& g)
 {
-    const float a = isEnabled() ? 1.0f : 0.35f;
-    g.setFont (theme::font (12.5f)); g.setColour (theme::mute.withMultipliedAlpha (a)); g.drawText (label, 0, 0, getWidth(), 16, Justification::left);
-    value.setColour (Label::textColourId, theme::ink.withMultipliedAlpha (a));
+    g.setFont (theme::font (12.5f)); g.setColour (theme::mute.withMultipliedAlpha (isEnabled() ? 1.0f : 0.35f));
+    g.drawText (label, pad, 0, getWidth() - 2 * pad, 16, Justification::left);
+}
+
+bool ValueBox::hitTest (int x, int) { return editor != nullptr || (isEnabled() && x >= getWidth() - GlyphArrangement::getStringWidthInt (theme::mono (12), text) - 4); }
+void ValueBox::paint (Graphics& g)
+{
+    if (editor != nullptr) return;
+    g.setFont (theme::mono (12)); g.setColour (theme::ink.withMultipliedAlpha (isEnabled() ? 1.0f : 0.35f));
+    g.drawText (text, getLocalBounds(), Justification::centredRight);
+}
+void ValueBox::mouseDown (const MouseEvent& e)
+{
+    if (editor != nullptr)      // clic en cualquier otro sitio: se guarda lo escrito y el clic sigue su camino
+    {
+        if (! editor->getScreenBounds().contains (e.getScreenPosition())) { Component::SafePointer<ValueBox> me (this); MessageManager::callAsync ([me] { if (me != nullptr) me->close (true); }); }
+        return;
+    }
+    if (e.eventComponent != this) return;
+    editor = std::make_unique<TextEditor>();
+    editor->setFont (theme::mono (12)); editor->setJustification (Justification::centredRight);
+    editor->setBorder ({ 0, 0, 0, 0 }); editor->setIndents (4, 1);
+    editor->setText (text, false);
+    auto later = [me = Component::SafePointer<ValueBox> (this)] (bool keep) { MessageManager::callAsync ([me, keep] { if (me != nullptr) me->close (keep); }); };
+    editor->onReturnKey = [later] { later (true); };
+    editor->onEscapeKey = [later] { later (false); };
+    editor->onFocusLost = [later] { later (true); };
+    addAndMakeVisible (*editor); resized(); repaint();
+    editor->grabKeyboardFocus(); editor->selectAll();
+    Desktop::getInstance().addGlobalMouseListener (this);
+}
+void ValueBox::close (bool keep)
+{
+    if (editor == nullptr) return;
+    Desktop::getInstance().removeGlobalMouseListener (this);
+    const auto t = editor->getText(); editor.reset(); repaint();
+    if (keep && t != text && onText) onText (t);
 }
 
 // ═════════ ventana ═════════
@@ -238,12 +272,13 @@ BounceEditor::BounceEditor (BounceProcessor& p)
     modeB.setTooltip (u8 ("Cada repetición se repite a sí misma, a su propio ritmo"));
     duckOn.setTooltip (u8 ("Los ecos bajan mientras suena el original"));
     autoLevel.setTooltip (u8 ("Baja los ecos solo cuando, al pisarse, suman más que el sonido que entra"));
+    clear.setTooltip (u8 ("Devuelve las barras del dibujo a la diagonal de la balanza. No cambia los demás mandos"));
     link.setTooltip (u8 ("La izquierda manda en los dos lados"));
 
     layoutPanel();
     timerCallback();
     setResizable (true, true);
-    setResizeLimits (W * 6 / 10, H * 6 / 10, W * 2, H * 2);
+    setResizeLimits (W * 8 / 10, H * 8 / 10, W * 2, H * 2);
     getConstrainer()->setFixedAspectRatio ((double) W / H);
     setSize (W * 9 / 10, H * 9 / 10);
     startTimerHz (30);
@@ -278,7 +313,7 @@ void BounceEditor::layoutPanel()
     put (mono, 78); put (stereo, 86, 22); put (normal, 78); put (wide, 70); put (link, 64);
     x = W - m - 126; put (test, 126);
     x = W - m - 126 - 8 - 130; put (clear, 130);
-    tempo.setBounds (W - m - 126 - 8 - 130 - 24 - 130, 11, 130, 40);
+    tempo.place ({ W - m - 126 - 8 - 130 - 24 - 130, 11, 130, 40 });
 
     graph.setBounds (m, 64, W - 2 * m, 286);
 
@@ -292,24 +327,25 @@ void BounceEditor::layoutPanel()
     for (auto& d : side)
     {
         auto r = inner (d.card);
-        auto a = r.removeFromTop (row); pillAt (d.preSync, a, 50); d.preSteps.setBounds (a); d.preMs.setBounds (a);
-        d.reps.setBounds (r.removeFromTop (row));
-        a = r.removeFromTop (row); pillAt (d.sync, a, 50); d.steps.setBounds (a); d.ms.setBounds (a);
+        auto a = r.removeFromTop (row); pillAt (d.preSync, a, 50); d.preSteps.place (a); d.preMs.place (a);
+        d.reps.place (r.removeFromTop (row));
+        a = r.removeFromTop (row); pillAt (d.sync, a, 50); d.steps.place (a); d.ms.place (a);
         auto b = r.removeFromTop (26).withTrimmedTop (0); const int n = d.buttons.size();
         for (int i = 0; i < n; ++i) { const int l = b.getX() + i * (b.getWidth() + 3) / n, e = b.getX() + (i + 1) * (b.getWidth() + 3) / n; d.buttons[i]->setBounds (l, b.getY(), e - l - 3, 24); }
     }
     auto r = inner (formCard);
-    auto a = r.removeFromTop (row); pillAt (invReparto, a, 68); reparto.setBounds (a);
-    a = r.removeFromTop (row); pillAt (invBalanza, a, 68); balanza.setBounds (a);
-    a = r.removeFromTop (row); pillAt (invApertura, a, 68); apertura.setBounds (a);
-    anchura.setBounds (r.removeFromTop (row));
+    auto a = r.removeFromTop (row); pillAt (invReparto, a, 68); reparto.place (a);
+    a = r.removeFromTop (row); pillAt (invBalanza, a, 68); balanza.place (a);
+    a = r.removeFromTop (row); pillAt (invApertura, a, 68); apertura.place (a);
+    anchura.place (r.removeFromTop (row));
 
     r = inner (echoCard);
-    a = r.removeFromTop (row); feedback.setBounds (a.withTrimmedRight (84)); modeB.setBounds (a.getRight() - 34, a.getY() + 10, 34, 26); modeA.setBounds (a.getRight() - 72, a.getY() + 10, 34, 26);
-    a = r.removeFromTop (row); duckOn.setBounds (a.getX(), a.getY() + 10, 92, 26); duck.setBounds (a.withTrimmedLeft (106));
-    mix.setBounds (r.removeFromTop (row));
+    a = r.removeFromTop (row); feedback.place (a.withTrimmedRight (84)); modeB.setBounds (a.getRight() - 34, a.getY() + 10, 34, 26); modeA.setBounds (a.getRight() - 72, a.getY() + 10, 34, 26);
+    a = r.removeFromTop (row); duckOn.setBounds (a.getX(), a.getY() + 10, 92, 26); duck.place (a.withTrimmedLeft (106));
+    mix.place (r.removeFromTop (row));
     autoLevel.setBounds (r.removeFromTop (row).withTrimmedTop (8).withHeight (26).withWidth (140));
     for (auto* k : { &reparto, &balanza, &apertura }) k->resized();
+    for (auto* b : { &invReparto, &invBalanza, &invApertura, &side[0].preSync, &side[0].sync, &side[1].preSync, &side[1].sync }) b->toFront (false);
     for (auto& d : side) for (auto* k : { &d.preSteps, &d.preMs, &d.steps, &d.ms }) k->resized();
 }
 
@@ -317,9 +353,10 @@ void BounceEditor::paintPanel (Graphics& g)
 {
     g.fillAll (theme::bg);
     g.setColour (theme::inkStrong); g.setFont (theme::title (31)); g.drawText ("The Bouncing", 18, 12, 230, 40, Justification::centredLeft);
+    g.setColour (theme::faint); g.setFont (theme::mono (11)); g.drawText (TB_VERSION, 164, 27, 60, 14, Justification::left);
     if (! tempo.isVisible())
     {
-        auto r = tempo.getBounds();
+        auto r = tempo.getBounds().reduced (9, 0);
         g.setColour (theme::mute); g.setFont (theme::font (12.5f)); g.drawText ("Tempo del DAW", r.translated (0, -2).removeFromTop (20), Justification::right);
         g.setColour (theme::ink); g.setFont (theme::mono (13)); g.drawText (String (proc.bpm(), 2).replaceCharacter ('.', ','), r.translated (0, -2).removeFromBottom (20), Justification::right);
     }
@@ -345,6 +382,8 @@ void BounceEditor::timerCallback()
     for (auto* b : { &normal, &wide, &link }) b->setEnabled (s.stereo);
     modeA.setOn (! s.ownLoop); modeB.setOn (s.ownLoop);
     const bool dk = proc.raw ("duckOn") > 0.5f; duckOn.setOn (dk); duck.setEnabled (dk); autoLevel.setOn (s.autoLevel);
+    bool edited = false; for (auto& c : s.ch) for (int j = 0; j < tb::kMaxTaps; ++j) edited = edited || c.mute[j] || std::abs (c.level[j] - 1.0f) > 1e-4f;
+    clear.setEnabled (edited);
     const bool sep = s.separate();
     for (int k = 0; k < 2; ++k)
     {
