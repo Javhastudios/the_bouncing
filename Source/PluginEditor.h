@@ -20,7 +20,7 @@ private:
     void rebuild();
     BounceProcessor& proc;
     tb::Settings shown; bool ready = false;
-    tb::Box box[2]; double span = 1; double cursor = -1;
+    tb::Box box[2]; double span = 1; double cursor = -1; bool frozen = false;
     std::vector<float> tail[2];
     Hit held {}; bool holding = false, moved = false; float downY = 0;
 };
@@ -63,6 +63,37 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att;
 };
 
+// Botón con un dibujo en vez de texto, o con el nombre del preset y una flecha
+class GlyphPill : public Pill
+{
+public:
+    enum Kind { previous, next, menu };
+    GlyphPill (Kind k, const juce::String& t) : Pill ({}), kind (k) { setTitle (t); setTooltip (t); }
+    void setName2 (const juce::String& t) { if (t != text) { text = t; repaint(); } }
+    const juce::String& shownText() const { return text; }
+protected:
+    void paintButton (juce::Graphics&, bool, bool) override;
+private:
+    Kind kind; juce::String text;
+};
+
+// Ventanita para poner nombre al preset. Va dentro del plugin, sin abrir otra ventana.
+class SavePanel : public juce::Component
+{
+public:
+    explicit SavePanel (BounceProcessor&);
+    void open (const juce::String& suggestion);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent& e) override { if (! card().contains (e.getPosition())) setVisible (false); }
+    juce::TextEditor name;
+private:
+    juce::Rectangle<int> card() const { return getLocalBounds().withSizeKeepingCentre (430, 178); }
+    void update();
+    void save();
+    BounceProcessor& proc; Pill ok { "Guardar" }, cancel { "Cancelar" }; juce::String hint; bool error = false;
+};
+
 class BounceEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -70,7 +101,7 @@ public:
     ~BounceEditor() override;
     void paint (juce::Graphics&) override;
     void resized() override;
-    static constexpr int W = 1200, H = 652;
+    static constexpr int W = 1200, H = 696;
     BoxView& view() { return graph; }
     void sync() { timerCallback(); }
 
@@ -89,6 +120,7 @@ private:
     void layoutPanel();
     void setParam (const juce::String& id, float value);
     void toggle (Pill&, const juce::String& id);
+    void presetMenu();
 
     BounceProcessor& proc;
     BounceLookAndFeel lnf;
@@ -99,7 +131,10 @@ private:
     Pill test { "Nota de prueba" }, clear { "Restaurar barras" };
     Knobless reparto, balanza, anchura, apertura, feedback, duck, mix, tempo;
     Pill invReparto { "Invertir" }, invBalanza { "Invertir" }, invApertura { "Invertir" };
-    Pill modeA { "A" }, modeB { "B" }, duckOn { "Apartarse" }, autoLevel;
+    Pill modeA { "A" }, modeB { "B" }, duckOn { "Apartarse" }, autoLevel, freeze { "Congelar" };
+    GlyphPill prev { GlyphPill::previous, "Preset anterior" }, next { GlyphPill::next, "Preset siguiente" }, presetBox { GlyphPill::menu, "Presets" };
+    Pill savePill { "Guardar preset" };
+    SavePanel savePanel;
     juce::Rectangle<int> formCard, echoCard;
     juce::String info; bool rightOff = false;
     juce::TooltipWindow tips { this, 600 };

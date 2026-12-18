@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Versión mínima de macOS (High Sierra). Tiene que ir ANTES de project() para que se aplique.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Versión mínima de macOS")
 
-project(TheBouncing VERSION 0.1.1 LANGUAGES C CXX)
+project(TheBouncing VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,7 +39,7 @@ juce_add_plugin(TheBouncing
     VST3_CATEGORIES Fx Delay
     AU_MAIN_TYPE kAudioUnitType_Effect)
 
-set(TB_SOURCES Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/ui/Theme.cpp)
+set(TB_SOURCES Source/PluginProcessor.cpp Source/Presets.cpp Source/PluginEditor.cpp Source/ui/Theme.cpp)
 
 # Fuentes de la interfaz (licencia OFL, ver Fuentes/LICENCIAS-OFL.txt)
 juce_add_binary_data(BounceFonts HEADER_NAME BounceFonts.h NAMESPACE BounceFonts SOURCES

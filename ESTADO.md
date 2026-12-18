@@ -3,13 +3,21 @@
 > Para retomar en una conversación nueva: "lee el ESTADO.md de the_bouncing".
 > Actualizado: 18/12/2026. La historia de la idea está en el proyecto de Claude "Javhastudios Plugins" (`claude/delay-balanza.md`).
 
-## Qué hay (versión 0.1)
+## Qué hay (versión 0.2)
 Primer plugin a partir del prototipo hecho en la conversación del 17–18/12/2026. Todos los mandos del prototipo están.
 
 **0.1.1 (18/12/2026):** arreglado lo que el usuario encontró en Live (VST3): botones Sync e Invertir que no respondían (los tapaba la
 zona del deslizador), deslizadores que no respondían a la primera y tiradores dibujados a medias. "Quitar retoques" pasa a llamarse
-"Restaurar barras" y se atenúa si no hay barras tocadas: no se consiguió reproducir que fallara, pendiente de que el usuario confirme.
+"Restaurar barras" y se atenúa si no hay barras tocadas: no se consiguió reproducir que fallara. El usuario confirma que "parece que funciona todo bien".
 La prueba `smoke` maneja ahora la ventana con clics de ratón reales: cualquier mando nuevo tiene que entrar ahí.
+
+**0.2.0 (18/12/2026):** Congelar y presets (pedidos por el usuario). Pendiente de que los pruebe en Live.
+- **Congelar:** repite sin fin la última vuelta de ecos (la duración de la caja; sin Link, cada lado la suya). Copia exacta, sin pérdida.
+  Congelado, lo que se toca se oye pero no genera ecos. Al soltar, se apaga en una vuelta. La duración queda fijada al pulsar
+  (no sigue cambios de tempo). No se guarda con el proyecto ni en los presets. Es automatizable.
+- **Presets:** 19 de fábrica (`Source/Presets.cpp`) y los del usuario en `Documentos/The Bouncing/Presets/*.json`. No guardan Mezcla,
+  Tempo ni Congelar. Los de fábrica los ha hecho Claude sin poder escucharlos: falta que el usuario los oiga y los corrija.
+- **LFO:** preguntado por el usuario; propuesta de Claude por decidir: un solo LFO, con una cantidad para Balanza, Reparto y Apertura.
 
 ## Decisiones del usuario
 - Repeticiones exactas (hasta 32); tiempo total = donde cae la última, de 1 ms a 10 s; balanza y reparto invertibles.
@@ -33,7 +41,7 @@ La prueba `smoke` maneja ahora la ventana con clics de ratón reales: cualquier 
 - Sin latencia. Pico de uso medido: alrededor del 5 % de un núcleo con 32 repeticiones a 48 kHz.
 
 ## Ideas sin decidir
-Balanza de brillo, balanza de tono, congelar, afinar el delay desde el teclado, presets, retoques automatizables.
+Balanza de brillo, balanza de tono, afinar el delay desde el teclado, retoques automatizables.
 
 ## Delay más parecido
 Eventide UltraTap (tiempo total, reparto, balanza, pre-delay, ancho). Nombre, textos y aspecto, siempre propios.

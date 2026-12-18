@@ -120,6 +120,33 @@ int main()
         }
     }
 
+    {   // congelar
+        for (int two = 0; two < 2; ++two)
+        {
+            Settings s; s.feedback = 0.4; s.ch[0].steps = 16; s.ch[1].steps = 12; s.ch[1].reps = 5; s.link = ! two;
+            Engine e; e.prepare (sr, 480); auto n = noise (48000 * 100);
+            std::vector<float> L (48000 * 100), R; for (int i = 0; i < 30000; ++i) L[(size_t) i] = (float) n[(size_t) i];
+            for (int i = 48000 * 20; i < 48000 * 60; ++i) L[(size_t) i] = (float) n[(size_t) i];      // se toca encima: no debe sumar ecos
+            R = L;
+            const int on = 48000 * 3, off = 48000 * 90;
+            for (int i = 0; i < (int) L.size(); i += 480) e.process (&L[(size_t) i], &R[(size_t) i], 480, s, 1, false, 0, i >= on && i < off);
+            const int lenL = 96000, lenR = two ? 72000 : 96000; double dl = 0, dr = 0, es = 0, after = 0;
+            for (int i = on + 2 * 96000; i < off; ++i) { dl = std::max (dl, (double) std::abs (L[(size_t) i] - L[(size_t) (i - lenL)])); dr = std::max (dr, (double) std::abs (R[(size_t) i] - R[(size_t) (i - lenR)])); es += std::abs (L[(size_t) i]); }
+            for (int i = off + 97000; i < (int) L.size(); ++i) after = std::max (after, (double) std::abs (L[(size_t) i]));
+            check (es > 100 && dl < 1e-7 && dr < 1e-7, two ? "congelado, dos cajas: cada lado repite su vuelta exacta" : "congelado 87 s: todas las vueltas son idénticas", std::max (dl, dr));
+            check (after < 1e-3, "al soltar, se apaga en una vuelta", after);
+        }
+        Settings s; s.balanza = 0; s.autoLevel = false; s.ch[0].steps = 5; s.ch[0].reps = 3;
+        Engine e; e.prepare (sr, 64); double prev = 0, jump = 0;
+        for (int b = 0; b < 48000 * 8 / 64; ++b)
+        {
+            float L[64], R[64]; for (int i = 0; i < 64; ++i) L[i] = R[i] = (float) (0.2 * std::sin (2 * kPi * 203 * (b * 64 + i) / sr));
+            e.process (L, R, 64, s, 1, false, 0, b > 2000 && b % 1300 > 500);
+            for (int i = 0; i < 64; ++i) { if (b > 1900) jump = std::max (jump, std::abs (L[i] - prev)); prev = L[i]; }
+        }
+        check (jump < 0.06, "congelar y soltar con un seno sonando: salto máximo", jump);
+    }
+
     {   // coste con todo al máximo
         for (int own = 0; own < 2; ++own)
         {

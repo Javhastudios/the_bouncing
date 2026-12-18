@@ -37,12 +37,46 @@ struct Mouse
 };
 template <class T> static void collect (Component& c, Array<T*>& out) { for (auto* k : c.getChildren()) { if (auto* x = dynamic_cast<T*> (k)) out.add (x); collect (*k, out); } }
 
-static void mouseTests()
+static void presetTests (const File& dir)
+{
+    const File folder = dir.getChildFile ("presets-prueba"); folder.deleteRecursively();
+    for (auto& f : presets::factory())
+    {
+        BounceProcessor p; p.setRateAndBufferSizeDetails (48000, 256);
+        for (auto& [id, v] : f.values) if (p.apvts.getParameter (id) == nullptr) check (false, "ajuste que no existe en " + f.name + ": " + id);
+        set (p, "mix", 100); p.loadPreset (f); p.prepareToPlay (48000, 256);
+        check (p.raw ("mix") == 100 && ! p.presetChanged() && p.presetName() == f.name, "cargar " + f.name);
+        // 2 s de notas cortas: los ecos suenan, sin pasarse de nivel
+        MidiBuffer m; double e = 0, pk = 0; bool bad = false; const int blocks = 48000 * 12 / 256;
+        for (int b = 0; b < blocks; ++b)
+        {
+            AudioBuffer<float> a (2, 256); for (int i = 0; i < 256; ++i) { const int n = b * 256 + i, k = n % 24000; const float x = n < 96000 ? (float) (0.4 * std::exp (-k / 2500.0) * std::sin (0.0576 * k)) : 0.0f; a.setSample (0, i, x); a.setSample (1, i, x); }
+            p.processBlock (a, m); for (int i = 0; i < 256; ++i) for (int c = 0; c < 2; ++c) { const double v = a.getSample (c, i); bad |= ! std::isfinite (v); e += v * v; pk = jmax (pk, std::abs (v)); }
+        }
+        check (! bad && e > 20 && pk < 1.3, "suena " + f.name + ", pico", pk);
+    }
+    BounceProcessor p; p.presetFolder = folder; using R = BounceProcessor::SaveResult;
+    check (p.savePreset (" ") == R::badName && p.savePreset ("pelota") == R::factoryName, "nombres no validos");
+    set (p, "reps0", 7); set (p, "balanza", 33); set (p, "ms1", 777); set (p, "freeze", 1); p.mute[0][2] = true; p.level[0][4] = 0.5f; check (p.presetChanged(), "se marca como cambiado");
+    check (p.savePreset (String::fromUTF8 ("Mío: ñandú/1")) == R::ok && ! p.presetChanged() && p.presetIsMine(), "guardar " + p.presetName());
+    const auto mine = p.presetName(); const auto want = p.settings();
+    MemoryBlock mb; p.getStateInformation (mb);
+    p.loadPreset (presets::factory()[4]); check (p.presetName() == "Pelota" && ! p.mute[0][2] && p.raw ("freeze") > 0.5f, "cambiar a uno de serie");
+    for (auto& q : p.allPresets()) if (q.name == mine) p.loadPreset (q);
+    check (p.settings() == want && ! p.presetChanged(), "recuperar el mio, identico");
+    BounceProcessor q; q.presetFolder = folder; q.setStateInformation (mb.getData(), (int) mb.getSize());
+    check (q.presetName() == mine && ! q.presetChanged() && q.raw ("freeze") < 0.5f && q.settings() == want, "el proyecto recuerda el preset y se abre sin congelar");
+    const int n = (int) p.allPresets().size(); const auto start = p.presetName(); for (int i = 0; i < n; ++i) p.stepPreset (1); check (p.presetName() == start && n == (int) presets::factory().size() + 1, "dar la vuelta a la lista", n);
+    folder.getChildFile ("roto.json").replaceWithText ("{ nada"); check ((int) p.allPresets().size() == n, "un archivo roto se ignora");
+}
+
+static void mouseTests (const File& dir)
 {
     BounceProcessor p; p.setRateAndBufferSizeDetails (48000, 256); p.prepareToPlay (48000, 256);
     set (p, "wide", 1); set (p, "link", 0); set (p, "duckOn", 1);      // así están activos todos los mandos
     std::unique_ptr<BounceEditor> e (static_cast<BounceEditor*> (p.createEditor()));
     e->addToDesktop (0); e->setTopLeftPosition (0, 0); e->setVisible (true);
+    p.presetFolder = dir.getChildFile ("presets-raton"); p.presetFolder.deleteRecursively();
     Mouse m { *e }; m.wait (200);
     auto pill = [&] (const String& text, int n = 0) -> Pill* { Array<Pill*> a; collect<Pill> (*e, a); for (auto* b : a) if (b->getButtonText() == text && n-- == 0) return b; return nullptr; };
     auto press = [&] (const String& text, int n, const char* id) { const float was = p.raw (id); m.click (*pill (text, n)); check (p.raw (id) != was, "pulsar " + text + " cambia " + id, p.raw (id)); };
@@ -53,6 +87,13 @@ static void mouseTests()
     m.wait(); for (int i = 0; i < 3; ++i) { m.click (*pill ("Invertir", i)); check (p.raw (inv[i]) == -40, String ("pulsar Invertir da la vuelta a ") + inv[i], p.raw (inv[i])); }
     press ("MONO", 0, "stereo"); press ("STEREO", 0, "stereo"); press ("Normal", 0, "wide"); press ("Wide", 0, "wide"); press ("Link", 0, "link"); press ("Link", 0, "link");
     press ("B", 0, "fbMode"); press ("A", 0, "fbMode"); press ("Apartarse", 0, "duckOn"); press ("Apartarse", 0, "duckOn"); press (String::fromUTF8 ("Nivel automático"), 0, "auto"); press ("5", 0, "steps0"); press ("12", 1, "steps1");
+    press ("Congelar", 0, "freeze"); shot (*e, dir.getChildFile ("5-congelado.png")); press ("Congelar", 0, "freeze");
+    Array<GlyphPill*> gp; collect<GlyphPill> (*e, gp); check (gp.size() == 3, "barra de presets", gp.size());
+    set (p, "reps0", 9); m.click (*pill ("Guardar preset")); Array<SavePanel*> sp; collect<SavePanel> (*e, sp); check (sp[0]->isVisible(), "se abre Guardar preset");
+    sp[0]->name.setText ("Prueba", true); m.wait(); shot (*e, dir.getChildFile ("6-guardar.png")); m.click (*pill ("Guardar")); check (! sp[0]->isVisible() && p.userPresetExists ("Prueba") && p.presetName() == "Prueba", "guardar con el raton");
+    m.click (*gp[1]); check (p.presetName() == "Inicial", "siguiente preset: " + p.presetName()); m.click (*gp[0]); check (p.presetName() == "Prueba" && p.raw ("reps0") == 9, "preset anterior");
+    m.click (*gp[2]); m.wait (150); check (PopupMenu::dismissAllActiveMenus(), "se abre la lista"); m.wait (150);
+    set (p, "wide", 1); set (p, "link", 0); set (p, "duckOn", 1); m.wait();
     auto& v = e->view(); const auto h = v.hits[0]; m.click (v, { h.x, v.getHeight() * 0.5f - 12 });
     check (p.mute[h.box][h.tap], "clic en una barra la calla"); p.level[1][3] = 0.4f;
     m.wait(); m.click (*pill ("Restaurar barras")); bool clean = true; for (int k = 0; k < 2; ++k) for (int j = 0; j < 32; ++j) clean &= ! p.mute[k][j] && p.level[k][j] == 1.0f;
@@ -141,7 +182,7 @@ int main (int argc, char** argv)
         set (p, "stereo", 0); set (p, "reps0", 32); set (p, "sync0", 0); set (p, "ms0", 100); set (p, "reparto", 70); set (p, "balanza", 60); set (p, "feedback", 0); set (p, "preSync0", 0); set (p, "preMs0", 20);
         shot (*e, dir.getChildFile ("4-mono-corto.png"));
     }
-    mouseTests();
+    presetTests (dir); mouseTests (dir);
     std::printf (fails ? "%d pruebas fallan\n" : "Todo correcto\n", fails);
     return fails != 0;
 }

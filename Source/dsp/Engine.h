@@ -213,19 +213,65 @@ private:
     double sr = 48000; std::vector<float> buf; int pos = 0, a = 0, b = 0; float mix = 1;
 };
 
+// Congelar: recuerda los últimos 10 s de ecos. Al encenderlo, lo último que se oyó (una caja entera) se repite sin fin:
+// la salida pasa a ser ella misma, una vuelta antes, así que es una copia exacta y la unión entre vueltas no se oye.
+class Freezer
+{
+public:
+    void prepare (double rate)
+    {
+        if (rate == sr && g > 0) return;               // algunos DAW reinician al dar al play: el bucle sobrevive
+        sr = rate; size = (int) std::ceil (kMaxSeconds * sr) + 8;
+        for (auto& r : ring) r.assign ((size_t) size, 0.0f);
+        pos = 0; g = 0; live = 1; held = false; was = true;   // solo se congela al pulsar, no por empezar encendido
+    }
+    void clear() { if (g > 0) return; for (auto& r : ring) std::fill (r.begin(), r.end(), 0.0f); }
+    bool isHeld() const { return held; }
+    bool sounding() const { return g > 0; }
+    void process (float* l, float* r, int n, bool on, double seconds)
+    {
+        if (on && ! was)
+        {
+            held = true;
+            if (g <= 0)
+            {
+                const double whole = std::max (0.001, seconds), loop = whole * std::ceil (0.1 / whole - 1e-9);   // cajas muy cortas: varias por vuelta
+                len = std::clamp ((int) std::floor (std::max (whole, loop) * sr + 0.5), 1, size - 1);
+            }
+        }
+        if (! on) held = false;
+        was = on;
+        const float quick = (float) (1 / (0.02 * sr)), slow = (float) (1.0 / std::max (1, len));
+        for (int i = 0; i < n; ++i)
+        {
+            if (held) { g = std::min (1.0f, g + quick); live = std::max (0.0f, live - quick); }
+            else { g = std::max (0.0f, g - slow); live = std::min (1.0f, live + quick); }    // al soltar, se apaga en una vuelta
+            int q = pos - len; if (q < 0) q += size;
+            l[i] = l[i] * live + (g > 0 ? g * ring[0][(size_t) q] : 0.0f);
+            r[i] = r[i] * live + (g > 0 ? g * ring[1][(size_t) q] : 0.0f);
+            ring[0][(size_t) pos] = l[i]; ring[1][(size_t) pos] = r[i];
+            if (++pos >= size) pos = 0;
+        }
+    }
+private:
+    double sr = 0; std::vector<float> ring[2]; int size = 0, pos = 0, len = 1;
+    float g = 0, live = 1; bool held = false, was = true;
+};
+
 class Engine
 {
 public:
     void prepare (double rate, int maxBlock)
     {
         sr = rate;
+        for (auto& f : freezer) f.prepare (rate);
         for (auto& l : line) l.prepare (rate);
         for (auto& p : pre) p.prepare (rate);
-        for (auto* v : { &x0, &x1, &wl, &wr }) v->assign ((size_t) std::max (1, maxBlock), 0.0f);
+        for (auto* v : { &x0, &x1, &wl, &wr, &vl, &vr }) v->assign ((size_t) std::max (1, maxBlock), 0.0f);
         block = std::max (1, maxBlock);
         first = true; resetLevels();
     }
-    void reset() { for (auto& l : line) l.clear(); for (auto& p : pre) p.clear(); first = true; resetLevels(); }
+    void reset() { for (auto& l : line) l.clear(); for (auto& p : pre) p.clear(); for (auto& f : freezer) f.clear(); first = true; resetLevels(); }
 
     // ¿Qué líneas necesitan la memoria del feedback B? Se llama fuera del hilo de audio.
     void reserveFor (const Settings& s)
@@ -235,12 +281,12 @@ public:
         if (usesSecond (s)) line[1].reserveOwn();
     }
 
-    void process (float* L, float* R, int n, const Settings& s, double mixAmount, bool duckOn, double duckAmount)
+    void process (float* L, float* R, int n, const Settings& s, double mixAmount, bool duckOn, double duckAmount, bool freeze = false)
     {
         while (n > 0)
         {
             const int m = std::min ({ n, block, 64 });
-            part (L, R, m, s, mixAmount, duckOn, duckAmount);
+            part (L, R, m, s, mixAmount, duckOn, duckAmount, freeze);
             L += m; if (R != nullptr) R += m; n -= m;
         }
     }
@@ -248,7 +294,7 @@ public:
     static bool usesSecond (const Settings& s) { return s.stereo && (! s.wide || ! s.link); }
 
 private:
-    void part (float* L, float* R, int n, const Settings& s, double mixAmount, bool duckOn, double duckAmount)
+    void part (float* L, float* R, int n, const Settings& s, double mixAmount, bool duckOn, double duckAmount, bool freeze)
     {
         if (first || dirty || ! (s == last)) { last = s; dirty = true; }
         if (dirty && (first || (! line[0].busy() && ! line[1].busy())))
@@ -270,14 +316,20 @@ private:
         {
             split += ks * (own - split);
             const float l = L[i], r = R != nullptr ? R[i] : l;
-            x0[(size_t) i] = l * split + r * (1 - split);
-            x1[(size_t) i] = r * split + l * (1 - split);
-            wl[(size_t) i] = wr[(size_t) i] = 0;
+            gate += ks * ((freezer[0].isHeld() ? 0.0f : 1.0f) - gate);      // congelado: lo que tocas no genera ecos nuevos
+            x0[(size_t) i] = gate * (l * split + r * (1 - split));
+            x1[(size_t) i] = gate * (r * split + l * (1 - split));
+            wl[(size_t) i] = wr[(size_t) i] = vl[(size_t) i] = vr[(size_t) i] = 0;
         }
         pre[0].process (x0.data(), n, box[0].pre, first);
         pre[1].process (x1.data(), n, box[1].pre, first);
         line[0].process (x0.data(), wl.data(), wr.data(), n);
-        line[1].process (x1.data(), wl.data(), wr.data(), n);
+        line[1].process (x1.data(), vl.data(), vr.data(), n);
+        // cada caja se congela con su propia duración: dos cajas distintas siguen cruzándose
+        freezer[0].process (wl.data(), wr.data(), n, freeze, box[0].total);
+        freezer[1].process (vl.data(), vr.data(), n, freeze, box[1].total);
+        for (int i = 0; i < n; ++i) { wl[(size_t) i] += vl[(size_t) i]; wr[(size_t) i] += vr[(size_t) i]; }
+        const bool frozen = freezer[0].sounding();
 
         // niveles
         const double dryT = std::min (1.0, 2 * (1 - mixAmount)), wetT = std::min (1.0, 2 * mixAmount);
@@ -299,9 +351,10 @@ private:
             // Nivel automático: si los ecos, al pisarse, suman más que el sonido que entró, se bajan hasta igualarlo
             dryPow += kp * (0.5 * (l * l + r * r) - dryPow) + 1e-30;
             wetPow += kp * (0.5 * (a * a + b * b) - wetPow) + 1e-30;
-            if (dryPow >= ref) { ref = dryPow; held = 0; }
+            if (frozen) {}                              // el nivel se queda quieto mientras está congelado
+            else if (dryPow >= ref) { ref = dryPow; held = 0; }
             else if (++held > hold) ref = std::max (1e-12, ref * refR * refR);
-            const double lim = ref * 1.26, target = s.autoLevel && wetPow > lim ? std::sqrt (lim / wetPow) : 1.0;
+            const double lim = ref * 1.26, target = frozen ? level : s.autoLevel && wetPow > lim ? std::sqrt (lim / wetPow) : 1.0;
             level += (target < level ? ga : gr) * (target - level);
 
             // Apartarse: cuánto suena ahora el original respecto a su nivel habitual
@@ -319,7 +372,7 @@ private:
 
     double sr = 48000; int block = 512;
     Line line[2]; PreDelay pre[2]; Box box[2];
-    std::vector<float> x0, x1, wl, wr;
+    std::vector<float> x0, x1, wl, wr, vl, vr; Freezer freezer[2]; float gate = 1;
     Settings last; bool first = true, dirty = true;
     float split = 1;
     double dry = 1, wet = 1, duckMix = 0, dryPow = 0, wetPow = 0, ref = 1e-12, held = 0, level = 1, env = 0, peak = 0.003;

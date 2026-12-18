@@ -18,6 +18,7 @@ void BoxView::refresh()
     if (! ready || ! (now == shown)) { shown = now; ready = true; rebuild(); repaint(); }
     const double age = proc.testSeconds(), c = age >= 0 && age <= span ? age : -1;
     if (c != cursor) { cursor = c; repaint(); }
+    const bool f = proc.raw ("freeze") > 0.5f; if (f != frozen) { frozen = f; repaint(); }
 }
 
 void BoxView::rebuild()
@@ -114,7 +115,12 @@ void BoxView::paint (Graphics& g)
     g.drawText ("Original", ix, (int) y1 + 5, 100, 14, Justification::left);
     g.drawText (timeText (span), ix + iw - 100, (int) y1 + 5, 100, 14, Justification::right);
     if (two) { g.drawText ("Izquierda", ix + iw - 100, 6, 100, 14, Justification::right); g.drawText ("Derecha", ix + iw - 190, (int) y1 + 5, 90, 14, Justification::right); }
-    g.drawText (u8 ("Clic: callar   Arrastrar: volumen   Doble clic: como estaba"), ix, 6, iw - 120, 14, Justification::left);
+    if (frozen)
+    {
+        g.setColour (Colour (0xff6fc6e8)); g.drawRoundedRectangle (all.reduced (1), 10, 2);
+        g.drawText (u8 ("Congelado: se repite lo último que sonó"), ix, 6, iw - 120, 14, Justification::left);
+    }
+    else g.drawText (u8 ("Clic: callar   Arrastrar: volumen   Doble clic: como estaba"), ix, 6, iw - 120, 14, Justification::left);
 }
 
 const BoxView::Hit* BoxView::find (Point<float> p) const
@@ -151,6 +157,84 @@ void BoxView::mouseUp (const MouseEvent& e)
         else m = ! m.load();
     }
     holding = false; proc.editsChanged(); refresh();
+}
+
+// ═════════ presets ═════════
+void GlyphPill::paintButton (Graphics& g, bool over, bool down)
+{
+    Pill::paintButton (g, over, down);
+    auto r = getLocalBounds().toFloat(); Path p;
+    g.setColour (theme::ink);
+    if (kind == menu)
+    {
+        g.setFont (theme::font (13.5f)); g.drawText (text, r.reduced (14, 0).withTrimmedRight (18), Justification::centredLeft, true);
+        const Point<float> c (r.getRight() - 18, r.getCentreY()); p.startNewSubPath (c.x - 4, c.y - 2); p.lineTo (c.x, c.y + 2.5f); p.lineTo (c.x + 4, c.y - 2);
+        g.setColour (theme::mute);
+    }
+    else { const float d = kind == next ? 1.0f : -1.0f; const auto c = r.getCentre(); p.startNewSubPath (c.x - 2.5f * d, c.y - 5); p.lineTo (c.x + 2.5f * d, c.y); p.lineTo (c.x - 2.5f * d, c.y + 5); }
+    g.strokePath (p, PathStrokeType (1.6f));
+}
+
+SavePanel::SavePanel (BounceProcessor& p) : proc (p)
+{
+    name.setFont (theme::font (15)); name.setIndents (10, 8); name.setInputRestrictions (60);
+    name.onTextChange = [this] { error = false; update(); };
+    name.onReturnKey = [this] { save(); }; name.onEscapeKey = [this] { setVisible (false); };
+    ok.onClick = [this] { save(); }; cancel.onClick = [this] { setVisible (false); };
+    ok.setOn (true);
+    for (Component* c : std::initializer_list<Component*> { &name, &ok, &cancel }) addAndMakeVisible (c);
+}
+void SavePanel::open (const String& s) { error = false; name.setText (s, false); update(); setVisible (true); toFront (false); name.grabKeyboardFocus(); name.selectAll(); }
+void SavePanel::update()
+{
+    const bool there = name.getText().trim().isNotEmpty() && proc.userPresetExists (name.getText());
+    ok.setButtonText (there ? "Reemplazar" : "Guardar");
+    if (! error) hint = there ? u8 ("Ya tienes un preset con ese nombre") : u8 ("No guarda Mezcla, Tempo ni Congelar");
+    repaint();
+}
+void SavePanel::save()
+{
+    using R = BounceProcessor::SaveResult; const auto r = proc.savePreset (name.getText());
+    if (r == R::ok) { setVisible (false); return; }
+    error = true;
+    hint = r == R::badName ? u8 ("Escribe un nombre") : r == R::factoryName ? u8 ("Ese nombre es de un preset de fábrica. Elige otro") : u8 ("No se ha podido escribir en Documentos/The Bouncing");
+    repaint();
+}
+void SavePanel::resized()
+{
+    auto r = card().reduced (20, 18); r.removeFromTop (34); name.setBounds (r.removeFromTop (36)); r.removeFromTop (30);
+    auto b = r.removeFromBottom (30); ok.setBounds (b.removeFromRight (110)); b.removeFromRight (8); cancel.setBounds (b.removeFromRight (100));
+}
+void SavePanel::paint (Graphics& g)
+{
+    g.fillAll (Colours::black.withAlpha (0.55f));
+    const auto c = card().toFloat(); g.setColour (theme::panel); g.fillRoundedRectangle (c, 10); g.setColour (theme::line); g.drawRoundedRectangle (c.reduced (0.5f), 10, 1);
+    g.setColour (theme::inkStrong); g.setFont (theme::title (22)); g.drawText ("Guardar preset", card().reduced (20, 14).removeFromTop (30), Justification::centredLeft);
+    g.setColour (error ? theme::accSoft : theme::mute); g.setFont (theme::font (12.5f)); g.drawText (hint, card().reduced (20, 0).withY (name.getBottom() + 6).withHeight (18), Justification::centredLeft);
+}
+
+void BounceEditor::presetMenu()
+{
+    auto all = std::make_shared<std::vector<Preset>> (proc.allPresets());
+    PopupMenu m; String cat;
+    for (size_t i = 0; i < all->size(); ++i)
+    {
+        const auto& p = (*all)[i];
+        if (p.category != cat) { cat = p.category; m.addSectionHeader (cat); }
+        m.addItem ((int) i + 1, p.name, true, p.name == proc.presetName() && p.factory != proc.presetIsMine());
+    }
+    m.addSeparator();
+    const String mine = proc.presetIsMine() ? proc.presetName() : String();
+    if (mine.isNotEmpty()) m.addItem (10001, u8 ("Enviar «") + mine + u8 ("» a la papelera"));
+    m.addItem (10002, "Abrir la carpeta de presets");
+    Component::SafePointer<BounceEditor> me (this);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (presetBox).withMaximumNumColumns (2).withMinimumNumColumns (2), [me, all, mine] (int r)
+    {
+        if (me == nullptr || r == 0) return;
+        if (r == 10001) me->proc.deleteUserPreset (mine);
+        else if (r == 10002) { me->proc.presetFolder.createDirectory(); me->proc.presetFolder.revealToUser(); }
+        else me->proc.loadPreset ((*all)[(size_t) r - 1]);
+    });
 }
 
 // ═════════ etiqueta + valor + deslizador ═════════
@@ -231,7 +315,7 @@ BounceEditor::Side::Side() : preSteps ("Pre-delay"), preMs ("Pre-delay"), reps (
 
 BounceEditor::BounceEditor (BounceProcessor& p)
     : AudioProcessorEditor (p), proc (p), graph (p), reparto ("Reparto"), balanza ("Balanza"), anchura ("Anchura"), apertura ("Apertura"),
-      feedback ("Feedback", theme::accSoft), duck ("Cantidad"), mix ("Mezcla"), tempo ("Tempo"), autoLevel (u8 ("Nivel automático"))
+      feedback ("Feedback", theme::accSoft), duck ("Cantidad"), mix ("Mezcla"), tempo ("Tempo"), autoLevel (u8 ("Nivel automático")), savePanel (p)
 {
     setLookAndFeel (&lnf);
     LookAndFeel::setDefaultLookAndFeel (&lnf);
@@ -239,13 +323,19 @@ BounceEditor::BounceEditor (BounceProcessor& p)
     auto& s = p.apvts;
     auto add = [this] (Component& c) { panel.addAndMakeVisible (c); };
 
-    for (auto* b : { &mono, &stereo, &normal, &wide, &link, &test, &clear, &invReparto, &invBalanza, &invApertura, &modeA, &modeB, &duckOn, &autoLevel }) add (*b);
+    for (auto* b : { &mono, &stereo, &normal, &wide, &link, &test, &clear, &invReparto, &invBalanza, &invApertura, &modeA, &modeB, &duckOn, &autoLevel, &freeze, &savePill }) add (*b);
+    for (auto* b : { &prev, &next, &presetBox }) add (*b);
     add (graph);
     mono.onClick = [this] { setParam ("stereo", 0); };
     stereo.onClick = [this] { setParam ("stereo", 1); };
     normal.onClick = [this] { setParam ("wide", 0); };
     wide.onClick = [this] { setParam ("wide", 1); };
-    toggle (link, "link"); toggle (duckOn, "duckOn"); toggle (autoLevel, "auto");
+    toggle (link, "link"); toggle (duckOn, "duckOn"); toggle (autoLevel, "auto"); toggle (freeze, "freeze");
+    freeze.colour = Colour (0xff6fc6e8);
+    prev.onClick = [this] { proc.stepPreset (-1); };
+    next.onClick = [this] { proc.stepPreset (1); };
+    presetBox.onClick = [this] { presetMenu(); };
+    savePill.onClick = [this] { savePanel.open (proc.presetIsMine() ? proc.presetName() : String()); };
     modeA.onClick = [this] { setParam ("fbMode", 0); };
     modeB.onClick = [this] { setParam ("fbMode", 1); };
     modeA.colour = modeB.colour = theme::accSoft;
@@ -272,9 +362,11 @@ BounceEditor::BounceEditor (BounceProcessor& p)
     modeB.setTooltip (u8 ("Cada repetición se repite a sí misma, a su propio ritmo"));
     duckOn.setTooltip (u8 ("Los ecos bajan mientras suena el original"));
     autoLevel.setTooltip (u8 ("Baja los ecos solo cuando, al pisarse, suman más que el sonido que entra"));
+    freeze.setTooltip (u8 ("Repite sin fin lo último que han sonado los ecos. Mientras, lo que toques se oye pero no genera ecos"));
     clear.setTooltip (u8 ("Devuelve las barras del dibujo a la diagonal de la balanza. No cambia los demás mandos"));
     link.setTooltip (u8 ("La izquierda manda en los dos lados"));
 
+    panel.addChildComponent (savePanel);
     layoutPanel();
     timerCallback();
     setResizable (true, true);
@@ -311,13 +403,16 @@ void BounceEditor::layoutPanel()
     int x = 250, y = 17, h = 30;
     auto put = [&] (Component& c, int w, int gap = 6) { c.setBounds (x, y, w, h); x += w + gap; };
     put (mono, 78); put (stereo, 86, 22); put (normal, 78); put (wide, 70); put (link, 64);
+    tempo.place ({ W - m - 130, 11, 130, 40 });
+    x = m; y = 60;
+    put (prev, 34, 4); put (presetBox, 300, 4); put (next, 34, 10); put (savePill, 126);
     x = W - m - 126; put (test, 126);
     x = W - m - 126 - 8 - 130; put (clear, 130);
-    tempo.place ({ W - m - 126 - 8 - 130 - 24 - 130, 11, 130, 40 });
+    savePanel.setBounds (0, 0, W, H);
 
-    graph.setBounds (m, 64, W - 2 * m, 286);
+    graph.setBounds (m, 104, W - 2 * m, 290);
 
-    const int top = 388, cw = (W - 2 * m - 3 * 12) / 4, ch = H - top - m;
+    const int top = 432, cw = (W - 2 * m - 3 * 12) / 4, ch = H - top - m;
     auto card = [&] (int i) { return Rectangle<int> (m + i * (cw + 12), top, cw, ch); };
     side[0].card = card (0); side[1].card = card (1); formCard = card (2); echoCard = card (3);
     const int row = 49;
@@ -343,7 +438,7 @@ void BounceEditor::layoutPanel()
     a = r.removeFromTop (row); feedback.place (a.withTrimmedRight (84)); modeB.setBounds (a.getRight() - 34, a.getY() + 10, 34, 26); modeA.setBounds (a.getRight() - 72, a.getY() + 10, 34, 26);
     a = r.removeFromTop (row); duckOn.setBounds (a.getX(), a.getY() + 10, 92, 26); duck.place (a.withTrimmedLeft (106));
     mix.place (r.removeFromTop (row));
-    autoLevel.setBounds (r.removeFromTop (row).withTrimmedTop (8).withHeight (26).withWidth (140));
+    a = r.removeFromTop (row).withTrimmedTop (8).withHeight (26); autoLevel.setBounds (a.removeFromLeft (132)); freeze.setBounds (a.withTrimmedLeft (8));
     for (auto* k : { &reparto, &balanza, &apertura }) k->resized();
     for (auto* b : { &invReparto, &invBalanza, &invApertura, &side[0].preSync, &side[0].sync, &side[1].preSync, &side[1].sync }) b->toFront (false);
     for (auto& d : side) for (auto* k : { &d.preSteps, &d.preMs, &d.steps, &d.ms }) k->resized();
@@ -360,7 +455,7 @@ void BounceEditor::paintPanel (Graphics& g)
         g.setColour (theme::mute); g.setFont (theme::font (12.5f)); g.drawText ("Tempo del DAW", r.translated (0, -2).removeFromTop (20), Justification::right);
         g.setColour (theme::ink); g.setFont (theme::mono (13)); g.drawText (String (proc.bpm(), 2).replaceCharacter ('.', ','), r.translated (0, -2).removeFromBottom (20), Justification::right);
     }
-    g.setColour (theme::ink); g.setFont (theme::mono (12)); g.drawText (info, 22, 357, W - 44, 18, Justification::left);
+    g.setColour (theme::ink); g.setFont (theme::mono (12)); g.drawText (info, 22, 401, W - 44, 18, Justification::left);
     const bool sep = proc.raw ("stereo") > 0.5f && proc.raw ("link") < 0.5f, st = proc.raw ("stereo") > 0.5f;
     auto card = [&] (Rectangle<int> r, const String& t, bool on = true)
     {
@@ -381,7 +476,8 @@ void BounceEditor::timerCallback()
     mono.setOn (! s.stereo); stereo.setOn (s.stereo); normal.setOn (! s.wide); wide.setOn (s.wide); link.setOn (s.link);
     for (auto* b : { &normal, &wide, &link }) b->setEnabled (s.stereo);
     modeA.setOn (! s.ownLoop); modeB.setOn (s.ownLoop);
-    const bool dk = proc.raw ("duckOn") > 0.5f; duckOn.setOn (dk); duck.setEnabled (dk); autoLevel.setOn (s.autoLevel);
+    const bool dk = proc.raw ("duckOn") > 0.5f; duckOn.setOn (dk); duck.setEnabled (dk); autoLevel.setOn (s.autoLevel); freeze.setOn (proc.raw ("freeze") > 0.5f);
+    presetBox.setName2 ((proc.presetName().isEmpty() ? String ("Sin guardar") : proc.presetName()) + (proc.presetChanged() ? " *" : ""));
     bool edited = false; for (auto& c : s.ch) for (int j = 0; j < tb::kMaxTaps; ++j) edited = edited || c.mute[j] || std::abs (c.level[j] - 1.0f) > 1e-4f;
     clear.setEnabled (edited);
     const bool sep = s.separate();

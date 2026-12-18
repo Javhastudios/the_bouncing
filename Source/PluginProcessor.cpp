@@ -62,6 +62,7 @@ AudioProcessorValueTreeState::ParameterLayout BounceProcessor::layout()
     l.add (std::make_unique<B> (id ("duckOn"), "Apartarse", false, onOff));
     l.add (std::make_unique<F> (id ("duck"), "Apartarse (cantidad)", uni, 80.0f, fa (pct)));
     l.add (std::make_unique<B> (id ("auto"), u8 ("Nivel automático"), true, onOff));
+    l.add (std::make_unique<B> (id ("freeze"), "Congelar", false, onOff));
     l.add (std::make_unique<F> (id ("mix"), "Mezcla", uni, 50.0f, fa (pct)));
     l.add (std::make_unique<F> (id ("tempo"), "Tempo sin DAW", NormalisableRange<float> (40, 240, 1), 120.0f, fa ([] (float v, int) { return String (roundToInt (v)); })));
     return l;
@@ -72,6 +73,7 @@ BounceProcessor::BounceProcessor()
       apvts (*this, nullptr, "THE_BOUNCING", layout())
 {
     for (int k = 0; k < 2; ++k) for (int j = 0; j < tb::kMaxTaps; ++j) { level[k][j] = 1.0f; mute[k][j] = false; }
+    current = presets::factory().front();
     startTimerHz (10);     // reserva la memoria del feedback B cuando hace falta
 }
 
@@ -110,6 +112,7 @@ void BounceProcessor::prepareToPlay (double rate, int maxBlock)
 
 double BounceProcessor::getTailLengthSeconds() const
 {
+    if (raw ("freeze") > 0.5f) return std::numeric_limits<double>::infinity();
     const auto s = settings(); double t = 0;
     for (int k = 0; k < 2; ++k)
         t = jmax (t, tb::preSeconds (s.ch[k], s.bpm) + tb::totalSeconds (s.ch[k], s.bpm) * (s.feedback > 0 ? 1 + std::ceil (6.9 / -std::log (s.feedback)) : 1));
@@ -149,7 +152,7 @@ void BounceProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer&)
     }
 
     engine.process (buf.getWritePointer (0), outs > 1 ? buf.getWritePointer (1) : nullptr, n, settings(),
-                    raw ("mix") / 100, raw ("duckOn") > 0.5f, raw ("duck") / 100);
+                    raw ("mix") / 100, raw ("duckOn") > 0.5f, raw ("duck") / 100, raw ("freeze") > 0.5f);
 }
 
 void BounceProcessor::clearEdits()
@@ -169,6 +172,8 @@ void BounceProcessor::getStateInformation (MemoryBlock& out)
         e.setProperty ("volumen" + String (k), lv.joinIntoString (" "), nullptr);
         e.setProperty ("calladas" + String (k), mu.joinIntoString (" "), nullptr);
     }
+    e.setProperty ("preset", current.name, nullptr);
+    e.setProperty ("presetMio", ! current.factory, nullptr);
     st.removeChild (st.getChildWithName ("RETOQUES"), nullptr);
     st.appendChild (e, nullptr);
     if (auto xml = st.createXml()) copyXmlToBinary (*xml, out);
@@ -189,8 +194,100 @@ void BounceProcessor::setStateInformation (const void* data, int size)
             mute[k][j] = j < mu.size() && mu[j] == "1";
         }
     }
+    if (e.hasProperty ("preset"))
+    {
+        Preset found; found.name = e["preset"].toString(); found.factory = ! (bool) e["presetMio"]; currentKnown = false;
+        for (auto& q : allPresets()) if (q.name == found.name && q.factory == found.factory) { found = q; currentKnown = true; break; }
+        current = found;
+    }
     st.removeChild (e, nullptr);
+    // congelar no se guarda: al abrir el proyecto no habría nada que repetir
+    auto fr = st.getChildWithProperty ("id", "freeze"); if (fr.isValid()) fr.setProperty ("value", 0.0f, nullptr);
     apvts.replaceState (st);
+}
+
+// ───────── presets ─────────
+File BounceProcessor::presetFile (const String& name) const { return presetFolder.getChildFile (File::createLegalFileName (name.trim()) + ".json"); }
+
+std::vector<Preset> BounceProcessor::allPresets() const
+{
+    std::vector<Preset> v;
+    auto files = presetFolder.findChildFiles (File::findFiles, false, "*.json"); files.sort();
+    for (auto& f : files) { Preset p; if (presets::fromJson (f.loadFileAsString(), p)) { p.name = f.getFileNameWithoutExtension(); v.push_back (std::move (p)); } }
+    const auto& fab = presets::factory(); v.insert (v.end(), fab.begin(), fab.end());
+    return v;
+}
+
+Preset BounceProcessor::capture() const
+{
+    Preset p;
+    for (auto* q : getParameters())
+        if (auto* r = dynamic_cast<RangedAudioParameter*> (q))
+            if (presets::travels (r->getParameterID())) p.values[r->getParameterID()] = r->convertFrom0to1 (r->getValue());
+    for (int k = 0; k < 2; ++k) for (int j = 0; j < tb::kMaxTaps; ++j) { p.level[k][j] = level[k][j].load(); if (mute[k][j]) p.muted[k].push_back (j); }
+    return p;
+}
+
+void BounceProcessor::loadPreset (const Preset& p)
+{
+    for (auto* q : getParameters())
+        if (auto* r = dynamic_cast<RangedAudioParameter*> (q))
+        {
+            if (! presets::travels (r->getParameterID())) continue;
+            const auto it = p.values.find (r->getParameterID());
+            const float v = it != p.values.end() ? r->convertTo0to1 (it->second) : r->getDefaultValue();
+            if (std::abs (v - r->getValue()) > 1e-6f) r->setValueNotifyingHost (v);
+        }
+    for (int k = 0; k < 2; ++k)
+    {
+        for (int j = 0; j < tb::kMaxTaps; ++j) { level[k][j] = p.level[k][j]; mute[k][j] = std::find (p.muted[k].begin(), p.muted[k].end(), j) != p.muted[k].end(); }
+    }
+    current = p; currentKnown = true; editsChanged();
+}
+
+void BounceProcessor::stepPreset (int dir)
+{
+    const auto all = allPresets(); const int n = (int) all.size(); int at = -1;
+    for (int i = 0; i < n; ++i) if (all[(size_t) i].name == current.name && all[(size_t) i].factory == current.factory) at = i;
+    loadPreset (all[(size_t) (at < 0 ? 0 : (at + dir + n) % n)]);
+}
+
+BounceProcessor::SaveResult BounceProcessor::savePreset (const String& raw_)
+{
+    const auto name = File::createLegalFileName (raw_.trim());
+    if (name.isEmpty() || name.startsWithChar ('.')) return SaveResult::badName;
+    for (auto& f : presets::factory()) if (f.name.equalsIgnoreCase (name)) return SaveResult::factoryName;
+    auto p = capture(); p.name = name; p.category = u8 ("Míos");
+    if (! presetFolder.createDirectory() || ! presetFile (name).replaceWithText (presets::toJson (p))) return SaveResult::cannotWrite;
+    current = p; currentKnown = true; editsChanged();
+    return SaveResult::ok;
+}
+
+bool BounceProcessor::deleteUserPreset (const String& name)
+{
+    const auto f = presetFile (name);
+    if (! f.existsAsFile() || ! f.moveToTrash()) return false;
+    if (presetIsMine() && current.name == name) { current = capture(); current.name = {}; }
+    return true;
+}
+
+bool BounceProcessor::presetChanged() const
+{
+    if (current.name.isEmpty() || ! currentKnown) return false;
+    const auto now = capture();
+    for (auto* q : getParameters())
+        if (auto* r = dynamic_cast<RangedAudioParameter*> (q))
+        {
+            if (! presets::travels (r->getParameterID())) continue;
+            const auto it = current.values.find (r->getParameterID());
+            if (std::abs ((it != current.values.end() ? r->convertTo0to1 (it->second) : r->getDefaultValue()) - r->getValue()) > 1e-4f) return true;
+        }
+    for (int k = 0; k < 2; ++k)
+    {
+        if (now.muted[k] != current.muted[k]) return true;
+        for (int j = 0; j < tb::kMaxTaps; ++j) if (std::abs (now.level[k][j] - current.level[k][j]) > 1e-3f) return true;
+    }
+    return false;
 }
 
 AudioProcessorEditor* BounceProcessor::createEditor() { return new BounceEditor (*this); }
