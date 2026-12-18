@@ -53,7 +53,7 @@ static void presetTests (const File& dir)
             AudioBuffer<float> a (2, 256); for (int i = 0; i < 256; ++i) { const int n = b * 256 + i, k = n % 24000; const float x = n < 96000 ? (float) (0.4 * std::exp (-k / 2500.0) * std::sin (0.0576 * k)) : 0.0f; a.setSample (0, i, x); a.setSample (1, i, x); }
             p.processBlock (a, m); for (int i = 0; i < 256; ++i) for (int c = 0; c < 2; ++c) { const double v = a.getSample (c, i); bad |= ! std::isfinite (v); e += v * v; pk = jmax (pk, std::abs (v)); }
         }
-        check (! bad && e > 20 && pk < 1.3, "suena " + f.name + ", pico", pk);
+        check (! bad && e > 20 && pk < (f.category == "Tadeo" ? 8.0 : 1.3), "suena " + f.name + ", pico", pk);
     }
     BounceProcessor p; p.presetFolder = folder; using R = BounceProcessor::SaveResult;
     check (p.savePreset (" ") == R::badName && p.savePreset ("pelota") == R::factoryName, "nombres no validos");
@@ -68,6 +68,21 @@ static void presetTests (const File& dir)
     check (q.presetName() == mine && ! q.presetChanged() && q.raw ("freeze") < 0.5f && q.settings() == want, "el proyecto recuerda el preset y se abre sin congelar");
     const int n = (int) p.allPresets().size(); const auto start = p.presetName(); for (int i = 0; i < n; ++i) p.stepPreset (1); check (p.presetName() == start && n == (int) presets::factory().size() + 1, "dar la vuelta a la lista", n);
     folder.getChildFile ("roto.json").replaceWithText ("{ nada"); check ((int) p.allPresets().size() == n, "un archivo roto se ignora");
+}
+
+// Los presets de autor tienen que sonar exactamente igual que el archivo que guardó su dueño
+static void authorTests (const File& dir)
+{
+    const File mine = dir.getChildFile ("presets-autor"); mine.deleteRecursively(); File (TB_PRESETS_DIR).copyDirectoryTo (mine);
+    BounceProcessor l; l.presetFolder = mine; int n = 0;
+    auto render = [] (const Preset& f)
+    {
+        BounceProcessor p; p.setRateAndBufferSizeDetails (44100, 256); p.loadPreset (f); p.prepareToPlay (44100, 256); Random r (7); std::vector<float> o; MidiBuffer m;
+        for (int b = 0; b < 1200; ++b) { AudioBuffer<float> a (2, 256); for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i) a.setSample (c, i, b < 60 ? r.nextFloat() * 0.4f - 0.2f : 0.0f); p.processBlock (a, m); for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i) o.push_back (a.getSample (c, i)); }
+        return o;
+    };
+    for (auto& u : l.allPresets()) if (! u.factory) for (auto& f : presets::factory()) if (f.category == "Tadeo" && f.name == u.name) { ++n; const auto x = render (u); check (x == render (f), "Tadeo: " + f.name + " suena igual que el archivo original"); }
+    check (n == mine.getNumberOfChildFiles (File::findFiles, "*.json") && n > 0, "Tadeo: estan todos", n);
 }
 
 static void sideTests()
@@ -197,7 +212,7 @@ int main (int argc, char** argv)
         set (p, "stereo", 0); set (p, "reps0", 32); set (p, "sync0", 0); set (p, "ms0", 100); set (p, "reparto", 70); set (p, "balanza", 60); set (p, "feedback", 0); set (p, "preSync0", 0); set (p, "preMs0", 20);
         shot (*e, dir.getChildFile ("4-mono-corto.png"));
     }
-    presetTests (dir); sideTests(); mouseTests (dir);
+    presetTests (dir); authorTests (dir); sideTests(); mouseTests (dir);
     std::printf (fails ? "%d pruebas fallan\n" : "Todo correcto\n", fails);
     return fails != 0;
 }

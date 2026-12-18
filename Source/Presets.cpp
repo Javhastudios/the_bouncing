@@ -1,4 +1,5 @@
 #include "Presets.h"
+#include <BouncePresets.h>
 using namespace juce;
 
 namespace presets
@@ -39,6 +40,15 @@ const std::vector<Preset>& factory()
         add (e, "Tubo", { { "reps0", 5 }, { "sync0", 0 }, { "ms0", 9 }, { "balanza", 0 }, { "feedback", 75 } });
         add (e, "Cuerda (Mi)", { { "reps0", 32 }, { "sync0", 0 }, { "ms0", 97.1f }, { "balanza", -60 } });   // 32 ecos en 97,1 ms: 329,6 Hz
         add (e, "Láser", { { "reps0", 32 }, { "sync0", 0 }, { "ms0", 260 }, { "reparto", 85 }, { "balanza", -30 } });
+
+        std::vector<Preset> t;
+        for (int i = 0; i < BouncePresets::namedResourceListSize; ++i)
+        {
+            int size = 0; const char* data = BouncePresets::getNamedResource (BouncePresets::namedResourceList[i], size);
+            Preset p; if (fromJson (String::fromUTF8 (data, size), p)) { p.factory = true; p.category = "Tadeo"; t.push_back (std::move (p)); }
+        }
+        std::sort (t.begin(), t.end(), [] (const Preset& x, const Preset& y) { return x.name.compareNatural (y.name) < 0; });
+        v.insert (v.end(), t.begin(), t.end());
         return v;
     }();
     return list;

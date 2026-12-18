@@ -4,6 +4,8 @@
 > Actualizado: 18/12/2026. La historia de la idea está en el proyecto de Claude "Javhastudios Plugins" (`claude/delay-balanza.md`).
 
 ## Qué hay (versión 0.2)
+**0.2.2 (18/12/2026):** sección de presets **Tadeo** con los del usuario (Bowl, Panning Reflex, Super Spread). Son sus .json tal cual, en
+`Presets/Tadeo/`: para añadir más basta con dejar ahí el archivo.
 **0.2.1 (18/12/2026):** silenciar izquierda y derecha (pedido por el usuario). Calla los ecos de ese lado de salida, en Normal y Wide, con o sin
 Link; el original se sigue oyendo y los ecos siguen corriendo por dentro. En MONO no actúa. Se guarda con el proyecto, no en los presets.
 

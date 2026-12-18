@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Versión mínima de macOS (High Sierra). Tiene que ir ANTES de project() para que se aplique.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Versión mínima de macOS")
 
-project(TheBouncing VERSION 0.2.1 LANGUAGES C CXX)
+project(TheBouncing VERSION 0.2.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,13 +46,18 @@ juce_add_binary_data(BounceFonts HEADER_NAME BounceFonts.h NAMESPACE BounceFonts
     Fuentes/Inter-Regular.ttf Fuentes/Inter-Medium.ttf Fuentes/JetBrainsMono-Regular.ttf Fuentes/CormorantGaramond-Medium.ttf)
 set_target_properties(BounceFonts PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 
+# Presets de autor: cada carpeta de Presets/ es una sección. Basta con añadir el .json que guarda el plugin.
+file(GLOB TB_TADEO CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Presets/Tadeo/*.json")
+juce_add_binary_data(BouncePresets HEADER_NAME BouncePresets.h NAMESPACE BouncePresets SOURCES ${TB_TADEO})
+set_target_properties(BouncePresets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
+
 target_sources(TheBouncing PRIVATE ${TB_SOURCES})
 target_include_directories(TheBouncing PRIVATE Source)
 target_compile_definitions(TheBouncing PUBLIC
     TB_VERSION="${PROJECT_VERSION}"
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
 target_link_libraries(TheBouncing
-    PRIVATE BounceFonts juce::juce_audio_utils
+    PRIVATE BounceFonts BouncePresets juce::juce_audio_utils
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 
 # Textos con acentos: en Windows hay que compilar como UTF-8
@@ -69,5 +74,5 @@ juce_add_console_app(tb_smoke PRODUCT_NAME "tb_smoke")
 set_target_properties(tb_smoke PROPERTIES EXCLUDE_FROM_ALL TRUE)
 target_sources(tb_smoke PRIVATE tests/smoke.cpp ${TB_SOURCES})
 target_include_directories(tb_smoke PRIVATE Source)
-target_compile_definitions(tb_smoke PRIVATE JucePlugin_Name="The Bouncing" TB_VERSION="${PROJECT_VERSION}" JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
-target_link_libraries(tb_smoke PRIVATE BounceFonts juce::juce_audio_utils juce::juce_recommended_config_flags)
+target_compile_definitions(tb_smoke PRIVATE TB_PRESETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Presets/Tadeo" JucePlugin_Name="The Bouncing" TB_VERSION="${PROJECT_VERSION}" JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(tb_smoke PRIVATE BounceFonts BouncePresets juce::juce_audio_utils juce::juce_recommended_config_flags)

@@ -258,7 +258,8 @@ BounceProcessor::SaveResult BounceProcessor::savePreset (const String& raw_)
 {
     const auto name = File::createLegalFileName (raw_.trim());
     if (name.isEmpty() || name.startsWithChar ('.')) return SaveResult::badName;
-    for (auto& f : presets::factory()) if (f.name.equalsIgnoreCase (name)) return SaveResult::factoryName;
+    if (! userPresetExists (name))      // si ya tenías uno con ese nombre, es tuyo y lo puedes reemplazar
+        for (auto& f : presets::factory()) if (f.name.equalsIgnoreCase (name)) return SaveResult::factoryName;
     auto p = capture(); p.name = name; p.category = u8 ("Míos");
     if (! presetFolder.createDirectory() || ! presetFile (name).replaceWithText (presets::toJson (p))) return SaveResult::cannotWrite;
     current = p; currentKnown = true; editsChanged();
