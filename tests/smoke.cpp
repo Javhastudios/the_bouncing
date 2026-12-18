@@ -70,6 +70,20 @@ static void presetTests (const File& dir)
     folder.getChildFile ("roto.json").replaceWithText ("{ nada"); check ((int) p.allPresets().size() == n, "un archivo roto se ignora");
 }
 
+static void sideTests()
+{
+    for (int mode = 0; mode < 4; ++mode) for (int side = 0; side < 2; ++side)
+    {
+        BounceProcessor p; p.setRateAndBufferSizeDetails (48000, 256); set (p, "stereo", mode > 0); set (p, "wide", mode == 2); set (p, "link", mode != 3); set (p, side == 0 ? "muteL" : "muteR", 1);
+        p.prepareToPlay (48000, 256); double e[2] = {}, d[2] = {};
+        AudioBuffer<float> b (2, 256); MidiBuffer m;
+        for (int k = 0; k < 500; ++k) { b.clear(); if (k == 0) { b.setSample (0, 0, 1); b.setSample (1, 0, 1); } p.processBlock (b, m); for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i) (k == 0 ? d : e)[c] += std::abs (b.getSample (c, i)); }
+        check (d[0] > 0.9 && d[1] > 0.9 && e[1 - side] > 1 && (mode == 0 ? e[side] > 1 : e[side] < 1e-5), String (mode == 0 ? "MONO ignora el silencio" : mode == 1 ? "Normal" : mode == 2 ? "Wide" : "sin Link") + (side ? ", silenciar derecha" : ", silenciar izquierda"), e[side]);
+    }
+    BounceProcessor p; set (p, "muteR", 1); p.loadPreset (presets::factory()[5]); check (p.raw ("muteR") > 0.5f && ! p.presetChanged(), "los presets no tocan el silencio");
+    MemoryBlock mb; p.getStateInformation (mb); BounceProcessor q; q.setStateInformation (mb.getData(), (int) mb.getSize()); check (q.raw ("muteR") > 0.5f, "el proyecto guarda el silencio");
+}
+
 static void mouseTests (const File& dir)
 {
     BounceProcessor p; p.setRateAndBufferSizeDetails (48000, 256); p.prepareToPlay (48000, 256);
@@ -87,6 +101,7 @@ static void mouseTests (const File& dir)
     m.wait(); for (int i = 0; i < 3; ++i) { m.click (*pill ("Invertir", i)); check (p.raw (inv[i]) == -40, String ("pulsar Invertir da la vuelta a ") + inv[i], p.raw (inv[i])); }
     press ("MONO", 0, "stereo"); press ("STEREO", 0, "stereo"); press ("Normal", 0, "wide"); press ("Wide", 0, "wide"); press ("Link", 0, "link"); press ("Link", 0, "link");
     press ("B", 0, "fbMode"); press ("A", 0, "fbMode"); press ("Apartarse", 0, "duckOn"); press ("Apartarse", 0, "duckOn"); press (String::fromUTF8 ("Nivel automático"), 0, "auto"); press ("5", 0, "steps0"); press ("12", 1, "steps1");
+    press ("Izquierda", 0, "muteL"); press ("Izquierda", 0, "muteL"); press ("Derecha", 0, "muteR"); shot (*e, dir.getChildFile ("7-silencio.png")); press ("Derecha", 0, "muteR");
     press ("Congelar", 0, "freeze"); shot (*e, dir.getChildFile ("5-congelado.png")); press ("Congelar", 0, "freeze");
     Array<GlyphPill*> gp; collect<GlyphPill> (*e, gp); check (gp.size() == 3, "barra de presets", gp.size());
     set (p, "reps0", 9); m.click (*pill ("Guardar preset")); Array<SavePanel*> sp; collect<SavePanel> (*e, sp); check (sp[0]->isVisible(), "se abre Guardar preset");
@@ -182,7 +197,7 @@ int main (int argc, char** argv)
         set (p, "stereo", 0); set (p, "reps0", 32); set (p, "sync0", 0); set (p, "ms0", 100); set (p, "reparto", 70); set (p, "balanza", 60); set (p, "feedback", 0); set (p, "preSync0", 0); set (p, "preMs0", 20);
         shot (*e, dir.getChildFile ("4-mono-corto.png"));
     }
-    presetTests (dir); mouseTests (dir);
+    presetTests (dir); sideTests(); mouseTests (dir);
     std::printf (fails ? "%d pruebas fallan\n" : "Todo correcto\n", fails);
     return fails != 0;
 }

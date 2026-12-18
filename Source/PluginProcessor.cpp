@@ -62,6 +62,8 @@ AudioProcessorValueTreeState::ParameterLayout BounceProcessor::layout()
     l.add (std::make_unique<B> (id ("duckOn"), "Apartarse", false, onOff));
     l.add (std::make_unique<F> (id ("duck"), "Apartarse (cantidad)", uni, 80.0f, fa (pct)));
     l.add (std::make_unique<B> (id ("auto"), u8 ("Nivel automático"), true, onOff));
+    l.add (std::make_unique<B> (id ("muteL"), "Silenciar izquierda", false, onOff));
+    l.add (std::make_unique<B> (id ("muteR"), "Silenciar derecha", false, onOff));
     l.add (std::make_unique<B> (id ("freeze"), "Congelar", false, onOff));
     l.add (std::make_unique<F> (id ("mix"), "Mezcla", uni, 50.0f, fa (pct)));
     l.add (std::make_unique<F> (id ("tempo"), "Tempo sin DAW", NormalisableRange<float> (40, 240, 1), 120.0f, fa ([] (float v, int) { return String (roundToInt (v)); })));
@@ -152,7 +154,7 @@ void BounceProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer&)
     }
 
     engine.process (buf.getWritePointer (0), outs > 1 ? buf.getWritePointer (1) : nullptr, n, settings(),
-                    raw ("mix") / 100, raw ("duckOn") > 0.5f, raw ("duck") / 100, raw ("freeze") > 0.5f);
+                    raw ("mix") / 100, raw ("duckOn") > 0.5f, raw ("duck") / 100, raw ("freeze") > 0.5f, raw ("muteL") > 0.5f, raw ("muteR") > 0.5f);
 }
 
 void BounceProcessor::clearEdits()

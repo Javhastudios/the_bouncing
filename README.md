@@ -9,6 +9,7 @@ Delay de Javhastudios en el que decides **cuántas repeticiones** hay y **dónde
 - **Feedback** desde cada repetición: **A** lanza la caja entera otra vez; **B** hace que cada una se repita a su ritmo.
 - **Dibujo**: clic = callar una repetición, arrastrar = su volumen, doble clic = como estaba.
 - **Apartarse**: los ecos bajan mientras suena el original. **Nivel automático**: los contiene cuando se pisan.
+- **Silenciar** los ecos de la izquierda o de la derecha.
 - **Congelar**: repite sin fin lo último que han sonado los ecos.
 - **Presets** de fábrica y propios (`Documentos/The Bouncing/Presets`).
 

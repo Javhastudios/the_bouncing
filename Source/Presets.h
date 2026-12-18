@@ -4,7 +4,7 @@
 #include <map>
 
 // Un preset guarda el sonido del delay y los retoques de las barras.
-// No toca Mezcla, Tempo ni Congelar: dependen de la pista, no del sonido.
+// No toca Mezcla, Tempo, Congelar ni Silenciar: dependen de la pista, no del sonido.
 struct Preset
 {
     juce::String name, category;

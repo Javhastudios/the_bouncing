@@ -20,7 +20,7 @@ private:
     void rebuild();
     BounceProcessor& proc;
     tb::Settings shown; bool ready = false;
-    tb::Box box[2]; double span = 1; double cursor = -1; bool frozen = false;
+    tb::Box box[2]; double span = 1; double cursor = -1; bool frozen = false, silent[2] = { false, false };
     std::vector<float> tail[2];
     Hit held {}; bool holding = false, moved = false; float downY = 0;
 };
@@ -127,7 +127,7 @@ private:
     Panel panel { *this };
     BoxView graph;
     Side side[2];
-    Pill mono { "MONO" }, stereo { "STEREO" }, normal { "Normal" }, wide { "Wide" }, link { "Link" };
+    Pill mono { "MONO" }, stereo { "STEREO" }, normal { "Normal" }, wide { "Wide" }, link { "Link" }, muteL { "Izquierda" }, muteR { "Derecha" };
     Pill test { "Nota de prueba" }, clear { "Restaurar barras" };
     Knobless reparto, balanza, anchura, apertura, feedback, duck, mix, tempo;
     Pill invReparto { "Invertir" }, invBalanza { "Invertir" }, invApertura { "Invertir" };
@@ -136,7 +136,7 @@ private:
     Pill savePill { "Guardar preset" };
     SavePanel savePanel;
     juce::Rectangle<int> formCard, echoCard;
-    juce::String info; bool rightOff = false;
+    juce::String info; bool rightOff = false, shownMono = false;
     juce::TooltipWindow tips { this, 600 };
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BounceEditor)
 };

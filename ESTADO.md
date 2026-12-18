@@ -4,6 +4,9 @@
 > Actualizado: 18/12/2026. La historia de la idea está en el proyecto de Claude "Javhastudios Plugins" (`claude/delay-balanza.md`).
 
 ## Qué hay (versión 0.2)
+**0.2.1 (18/12/2026):** silenciar izquierda y derecha (pedido por el usuario). Calla los ecos de ese lado de salida, en Normal y Wide, con o sin
+Link; el original se sigue oyendo y los ecos siguen corriendo por dentro. En MONO no actúa. Se guarda con el proyecto, no en los presets.
+
 Primer plugin a partir del prototipo hecho en la conversación del 17–18/12/2026. Todos los mandos del prototipo están.
 
 **0.1.1 (18/12/2026):** arreglado lo que el usuario encontró en Live (VST3): botones Sync e Invertir que no respondían (los tapaba la

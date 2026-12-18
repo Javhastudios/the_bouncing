@@ -3,7 +3,7 @@ using namespace juce;
 
 namespace presets
 {
-bool travels (const String& id) { return id != "mix" && id != "tempo" && id != "freeze"; }
+bool travels (const String& id) { return id != "mix" && id != "tempo" && id != "freeze" && id != "muteL" && id != "muteR"; }
 
 const std::vector<Preset>& factory()
 {

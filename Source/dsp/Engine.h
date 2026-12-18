@@ -281,12 +281,12 @@ public:
         if (usesSecond (s)) line[1].reserveOwn();
     }
 
-    void process (float* L, float* R, int n, const Settings& s, double mixAmount, bool duckOn, double duckAmount, bool freeze = false)
+    void process (float* L, float* R, int n, const Settings& s, double mixAmount, bool duckOn, double duckAmount, bool freeze = false, bool muteL = false, bool muteR = false)
     {
         while (n > 0)
         {
             const int m = std::min ({ n, block, 64 });
-            part (L, R, m, s, mixAmount, duckOn, duckAmount, freeze);
+            part (L, R, m, s, mixAmount, duckOn, duckAmount, freeze, muteL, muteR);
             L += m; if (R != nullptr) R += m; n -= m;
         }
     }
@@ -294,7 +294,7 @@ public:
     static bool usesSecond (const Settings& s) { return s.stereo && (! s.wide || ! s.link); }
 
 private:
-    void part (float* L, float* R, int n, const Settings& s, double mixAmount, bool duckOn, double duckAmount, bool freeze)
+    void part (float* L, float* R, int n, const Settings& s, double mixAmount, bool duckOn, double duckAmount, bool freeze, bool muteL, bool muteR)
     {
         if (first || dirty || ! (s == last)) { last = s; dirty = true; }
         if (dirty && (first || (! line[0].busy() && ! line[1].busy())))
@@ -333,7 +333,9 @@ private:
 
         // niveles
         const double dryT = std::min (1.0, 2 * (1 - mixAmount)), wetT = std::min (1.0, 2 * mixAmount);
-        if (first) { dry = dryT; wet = wetT; duckMix = duckOn ? duckAmount : 0; }
+        // silenciar un lado: solo calla sus ecos; por dentro siguen corriendo, así que al volver están en su sitio
+        const double sideT[2] = { s.stereo && muteL ? 0.0 : 1.0, s.stereo && muteR ? 0.0 : 1.0 };
+        if (first) { sideGain[0] = sideT[0]; sideGain[1] = sideT[1]; dry = dryT; wet = wetT; duckMix = duckOn ? duckAmount : 0; }
         first = false;
         const double kg = 1 - std::exp (-1 / (0.02 * sr)), kp = 1 - std::exp (-1 / (0.05 * sr));
         const double duckA = 1 - std::exp (-1 / (0.003 * sr)), duckR = 1 - std::exp (-1 / (0.2 * sr)), peakR = std::exp (-1 / (4.0 * sr));
@@ -363,7 +365,8 @@ private:
             peak = std::max ({ env, peak * peakR, 0.003 });
             duckMix += kg * ((duckOn ? duckAmount : 0.0) - duckMix);
             const double g = wet * level * (1 - duckMix * std::min (1.0, 1.3 * env / peak));
-            a *= g; b *= g;
+            sideGain[0] += kg * (sideT[0] - sideGain[0]); sideGain[1] += kg * (sideT[1] - sideGain[1]);
+            a *= g * sideGain[0]; b *= g * sideGain[1];
             if (R != nullptr) { L[i] = (float) (l * dry + a); R[i] = (float) (r * dry + b); }
             else L[i] = (float) (l * dry + 0.5 * (a + b));
         }
@@ -375,6 +378,6 @@ private:
     std::vector<float> x0, x1, wl, wr, vl, vr; Freezer freezer[2]; float gate = 1;
     Settings last; bool first = true, dirty = true;
     float split = 1;
-    double dry = 1, wet = 1, duckMix = 0, dryPow = 0, wetPow = 0, ref = 1e-12, held = 0, level = 1, env = 0, peak = 0.003;
+    double sideGain[2] = { 1, 1 }, dry = 1, wet = 1, duckMix = 0, dryPow = 0, wetPow = 0, ref = 1e-12, held = 0, level = 1, env = 0, peak = 0.003;
 };
 } // namespace tb

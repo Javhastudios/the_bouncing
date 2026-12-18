@@ -19,6 +19,8 @@ void BoxView::refresh()
     const double age = proc.testSeconds(), c = age >= 0 && age <= span ? age : -1;
     if (c != cursor) { cursor = c; repaint(); }
     const bool f = proc.raw ("freeze") > 0.5f; if (f != frozen) { frozen = f; repaint(); }
+    const bool ml = proc.raw ("stereo") > 0.5f && proc.raw ("muteL") > 0.5f, mr = proc.raw ("stereo") > 0.5f && proc.raw ("muteR") > 0.5f;
+    if (ml != silent[0] || mr != silent[1]) { silent[0] = ml; silent[1] = mr; repaint(); }
 }
 
 void BoxView::rebuild()
@@ -80,7 +82,8 @@ void BoxView::paint (Graphics& g)
     for (int c = 0; c < (two ? 2 : 1); ++c)
     {
         auto bar = [&] (float x, float v, float bw) { return Rectangle<float> (x - bw / 2, c == 0 ? base - v * h : base, bw, v * h); };
-        g.setColour (theme::accSoft);
+        const float vis = silent[c] ? 0.22f : 1.0f;
+        g.setColour (theme::accSoft.withMultipliedAlpha (vis));
         for (size_t i = 0; i < tail[c].size(); ++i)
             if (tail[c][i] > 0.004f) g.fillRect (bar (x0 + w * ((float) i + 0.5f) / (float) tail[c].size(), jmin (1.0f, tail[c][i] * disp), w / (float) tail[c].size()));
         g.setColour (theme::mute); g.fillRect (bar (x0, 1.0f, 5));
@@ -101,9 +104,9 @@ void BoxView::paint (Graphics& g)
                 {
                     Path p; p.addRoundedRectangle (bar (x, (float) (b.base[j] * gain), bw), 2);
                     const float dash[] = { 3, 3 }; Path q; PathStrokeType (1.0f).createDashedStroke (q, p, dash, 2);
-                    g.setColour (theme::mute); g.fillPath (q);
+                    g.setColour (theme::mute.withMultipliedAlpha (vis)); g.fillPath (q);
                 }
-                else { g.setColour (hot ? theme::inkStrong : theme::acc); g.fillRoundedRectangle (bar (x, (float) (b.v[j] * gain), bw), 2); }
+                else { g.setColour ((hot ? theme::inkStrong : theme::acc).withMultipliedAlpha (vis)); g.fillRoundedRectangle (bar (x, (float) (b.v[j] * gain), bw), 2); }
             }
         }
     }
@@ -114,7 +117,7 @@ void BoxView::paint (Graphics& g)
     const int iw = (int) w, ix = (int) x0;
     g.drawText ("Original", ix, (int) y1 + 5, 100, 14, Justification::left);
     g.drawText (timeText (span), ix + iw - 100, (int) y1 + 5, 100, 14, Justification::right);
-    if (two) { g.drawText ("Izquierda", ix + iw - 100, 6, 100, 14, Justification::right); g.drawText ("Derecha", ix + iw - 190, (int) y1 + 5, 90, 14, Justification::right); }
+    if (two) { g.drawText (silent[0] ? "Izquierda (en silencio)" : "Izquierda", ix + iw - 200, 6, 200, 14, Justification::right); g.drawText (silent[1] ? "Derecha (en silencio)" : "Derecha", ix + iw - 290, (int) y1 + 5, 190, 14, Justification::right); }
     if (frozen)
     {
         g.setColour (Colour (0xff6fc6e8)); g.drawRoundedRectangle (all.reduced (1), 10, 2);
@@ -189,7 +192,7 @@ void SavePanel::update()
 {
     const bool there = name.getText().trim().isNotEmpty() && proc.userPresetExists (name.getText());
     ok.setButtonText (there ? "Reemplazar" : "Guardar");
-    if (! error) hint = there ? u8 ("Ya tienes un preset con ese nombre") : u8 ("No guarda Mezcla, Tempo ni Congelar");
+    if (! error) hint = there ? u8 ("Ya tienes un preset con ese nombre") : u8 ("No guarda Mezcla, Tempo, Congelar ni Silenciar");
     repaint();
 }
 void SavePanel::save()
@@ -323,14 +326,14 @@ BounceEditor::BounceEditor (BounceProcessor& p)
     auto& s = p.apvts;
     auto add = [this] (Component& c) { panel.addAndMakeVisible (c); };
 
-    for (auto* b : { &mono, &stereo, &normal, &wide, &link, &test, &clear, &invReparto, &invBalanza, &invApertura, &modeA, &modeB, &duckOn, &autoLevel, &freeze, &savePill }) add (*b);
+    for (auto* b : { &mono, &stereo, &normal, &wide, &link, &muteL, &muteR, &test, &clear, &invReparto, &invBalanza, &invApertura, &modeA, &modeB, &duckOn, &autoLevel, &freeze, &savePill }) add (*b);
     for (auto* b : { &prev, &next, &presetBox }) add (*b);
     add (graph);
     mono.onClick = [this] { setParam ("stereo", 0); };
     stereo.onClick = [this] { setParam ("stereo", 1); };
     normal.onClick = [this] { setParam ("wide", 0); };
     wide.onClick = [this] { setParam ("wide", 1); };
-    toggle (link, "link"); toggle (duckOn, "duckOn"); toggle (autoLevel, "auto"); toggle (freeze, "freeze");
+    toggle (link, "link"); toggle (muteL, "muteL"); toggle (muteR, "muteR"); muteL.colour = muteR.colour = theme::accSoft; toggle (duckOn, "duckOn"); toggle (autoLevel, "auto"); toggle (freeze, "freeze");
     freeze.colour = Colour (0xff6fc6e8);
     prev.onClick = [this] { proc.stepPreset (-1); };
     next.onClick = [this] { proc.stepPreset (1); };
@@ -362,6 +365,7 @@ BounceEditor::BounceEditor (BounceProcessor& p)
     modeB.setTooltip (u8 ("Cada repetición se repite a sí misma, a su propio ritmo"));
     duckOn.setTooltip (u8 ("Los ecos bajan mientras suena el original"));
     autoLevel.setTooltip (u8 ("Baja los ecos solo cuando, al pisarse, suman más que el sonido que entra"));
+    muteL.setTooltip (u8 ("Calla los ecos de la izquierda. El original se sigue oyendo")); muteR.setTooltip (u8 ("Calla los ecos de la derecha. El original se sigue oyendo"));
     freeze.setTooltip (u8 ("Repite sin fin lo último que han sonado los ecos. Mientras, lo que toques se oye pero no genera ecos"));
     clear.setTooltip (u8 ("Devuelve las barras del dibujo a la diagonal de la balanza. No cambia los demás mandos"));
     link.setTooltip (u8 ("La izquierda manda en los dos lados"));
@@ -402,7 +406,7 @@ void BounceEditor::layoutPanel()
     const int m = 18;
     int x = 250, y = 17, h = 30;
     auto put = [&] (Component& c, int w, int gap = 6) { c.setBounds (x, y, w, h); x += w + gap; };
-    put (mono, 78); put (stereo, 86, 22); put (normal, 78); put (wide, 70); put (link, 64);
+    put (mono, 78); put (stereo, 86, 22); put (normal, 78); put (wide, 70); put (link, 64, 98); put (muteL, 88); put (muteR, 80);
     tempo.place ({ W - m - 130, 11, 130, 40 });
     x = m; y = 60;
     put (prev, 34, 4); put (presetBox, 300, 4); put (next, 34, 10); put (savePill, 126);
@@ -449,6 +453,8 @@ void BounceEditor::paintPanel (Graphics& g)
     g.fillAll (theme::bg);
     g.setColour (theme::inkStrong); g.setFont (theme::title (31)); g.drawText ("The Bouncing", 18, 12, 230, 40, Justification::centredLeft);
     g.setColour (theme::faint); g.setFont (theme::mono (11)); g.drawText (TB_VERSION, 164, 27, 60, 14, Justification::left);
+    g.setColour (theme::mute.withMultipliedAlpha (proc.raw ("stereo") > 0.5f ? 1.0f : 0.4f)); g.setFont (theme::font (12.5f));
+    g.drawText ("Silenciar", muteL.getX() - 90, muteL.getY(), 80, muteL.getHeight(), Justification::centredRight);
     if (! tempo.isVisible())
     {
         auto r = tempo.getBounds().reduced (9, 0);
@@ -474,7 +480,8 @@ void BounceEditor::timerCallback()
     const auto s = proc.settings();
     graph.refresh();
     mono.setOn (! s.stereo); stereo.setOn (s.stereo); normal.setOn (! s.wide); wide.setOn (s.wide); link.setOn (s.link);
-    for (auto* b : { &normal, &wide, &link }) b->setEnabled (s.stereo);
+    muteL.setOn (proc.raw ("muteL") > 0.5f); muteR.setOn (proc.raw ("muteR") > 0.5f);
+    for (auto* b : { &normal, &wide, &link, &muteL, &muteR }) b->setEnabled (s.stereo);
     modeA.setOn (! s.ownLoop); modeB.setOn (s.ownLoop);
     const bool dk = proc.raw ("duckOn") > 0.5f; duckOn.setOn (dk); duck.setEnabled (dk); autoLevel.setOn (s.autoLevel); freeze.setOn (proc.raw ("freeze") > 0.5f);
     presetBox.setName2 ((proc.presetName().isEmpty() ? String ("Sin guardar") : proc.presetName()) + (proc.presetChanged() ? " *" : ""));
@@ -505,5 +512,5 @@ void BounceEditor::timerCallback()
     };
     String t = sep ? "Izq.: " + line (0) + "     Der.: " + line (1) : line (0).substring (0, 1).toUpperCase() + line (0).substring (1);
     if (sep && s.wide && s.ch[1].reps == 1) t << u8 (" · en Wide, con una repetición la derecha calla");
-    if (t != info || rightOff == sep) { info = t; rightOff = ! sep; panel.repaint(); }
+    if (t != info || rightOff == sep || mono.isOn() != shownMono) { info = t; rightOff = ! sep; shownMono = mono.isOn(); panel.repaint(); }
 }
