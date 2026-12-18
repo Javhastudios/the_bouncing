@@ -1,0 +1,32 @@
+THE BOUNCING para macOS (Intel y Apple Silicon)
+===============================================
+
+Contenido
+---------
+  The Bouncing.vst3       El plugin VST3 (Ableton Live, Reaper, Cubase...).
+  The Bouncing.component  El plugin Audio Unit (Logic, GarageBand...).
+  The Bouncing.app        La aplicación independiente.
+
+Instalar los plugins
+--------------------
+Copia los archivos en estas carpetas (Finder > Ir > Ir a la carpeta...):
+    The Bouncing.vst3       ->  /Library/Audio/Plug-Ins/VST3/
+    The Bouncing.component  ->  /Library/Audio/Plug-Ins/Components/
+
+ANTES de abrir el programa de música, quita la cuarentena en Terminal
+(no están firmados con una cuenta de Apple y macOS los bloquearía sin avisar).
+Copia las líneas enteras, con sus comillas:
+    sudo xattr -cr "/Library/Audio/Plug-Ins/VST3/The Bouncing.vst3"
+    sudo xattr -cr "/Library/Audio/Plug-Ins/Components/The Bouncing.component"
+
+En Ableton Live: Ajustes > Plug-ins > "Usar carpetas de sistema VST3: Sí" y pulsa
+"Volver a escanear" manteniendo Alt (escaneo completo). Es un EFECTO de audio:
+Javhastudios > The Bouncing. En una pista de retorno, pon Mezcla al 100 %.
+
+La aplicación
+-------------
+Arrastra The Bouncing.app a Aplicaciones y quita la cuarentena:
+    xattr -cr "/Applications/The Bouncing.app"
+Con el botón "Nota de prueba" suena sin conectar nada. Para usar una entrada de audio:
+Options > Audio Settings, y desmarca "Mute audio input" (mejor con auriculares).
+Si ya intentaste abrirla: Ajustes del Sistema > Privacidad y seguridad > "Abrir igualmente".
